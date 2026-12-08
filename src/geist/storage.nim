@@ -65,7 +65,7 @@ proc freeSpaceOf*(path: string): FreeSpace {.role: parser, tag: "storageIo|read"
   ## path: a folder. Its free and total bytes for the user running Geist.
   when defined(posix):
     var
-      st: Statvfs
+      st: Statvfs = default(Statvfs)
     if statvfs(path.cstring, st) != 0:
       result.err = "cannot read the free space of " & path
       return
@@ -82,7 +82,7 @@ proc speedTestOf*(path: string, sizeMb: int = 16): SpeedResult {.role: orchestra
   var
     tmp: string = path / (".geist-speedtest-" & $getCurrentProcessId() & ".tmp")
     buf: seq[uint8] = newSeq[uint8](1024 * 1024)
-    f: File
+    f: File = default(File)
     i: int = 0
     j: int = 0
     started: float = 0.0
