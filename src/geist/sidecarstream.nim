@@ -37,6 +37,7 @@ import ./textfile
 import ./crypto/hashing
 import ./crypto/hashwidths
 import ./sidecar
+import protocols/containers/answer
 
 type
   SidecarWriter* {.role: truthState, tag: "sidecar|types",
@@ -100,8 +101,8 @@ proc abortSidecar*(W: var SidecarWriter) {.role: actor,
   if W.path.len > 0:
     removeFile(W.path)
 
-proc finishSidecar*(S: var SidecarStore, W: var SidecarWriter): tuple[ok: bool,
-    reference: Ref, err: string] {.role: orchestrator,
+proc finishSidecar*(S: var SidecarStore, W: var SidecarWriter): Answer[Ref] {.
+    role: orchestrator,
     tag: "sidecar|appApi|storageIo|write".} =
   ## S/W: flushed, synced, and given its real name. A value already there is
   ## kept as it is and this copy dropped.
@@ -112,17 +113,17 @@ proc finishSidecar*(S: var SidecarStore, W: var SidecarWriter): tuple[ok: bool,
     done: bool = false
   if W.failed.len > 0:
     W.abortSidecar()
-    return (false, Ref(), W.failed)
+    return refuse[Ref](W.failed)
   flushFile(W.file)
   done = syncFile(W.file)
   W.file.close()
   W.file = nil
   if not done:
     W.abortSidecar()
-    return (false, Ref(), "fsync failed on " & W.path)
+    return refuse[Ref]("fsync failed on " & W.path)
   hash = finalBlake3(W.hasher, fullDigestBytes)
   locator = sidecarLocator(hash)
-  result = (true, Ref(target: rtSidecar, hash: hash), "")
+  result = answer(Ref(target: rtSidecar, hash: hash))
   if S.storedAt(locator).len > 0:
     W.abortSidecar()
     S.reused = S.reused + 1'u32

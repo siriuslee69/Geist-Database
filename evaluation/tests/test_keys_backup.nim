@@ -14,7 +14,7 @@ suite "keys":
     check writeKeyFile(g.keyPath, "pw", K).ok
     var r = readKeyFile(g.keyPath, "pw")
     check r.ok
-    check r.keys.master.use() == K.master.use()
+    check r.value.master.use() == K.master.use()
     check not readKeyFile(g.keyPath, "nope").ok
 
   # {.testKind: tkRegression, covers: "sealKeyFile|readKeyFile", pins: "a save must not re-run Argon2id, and must never reuse a key for a different master".}
@@ -33,9 +33,9 @@ suite "keys":
     check sealKeyFile(root / "d.keys", "other", K).ok
     check saltOf(root / "d.keys") != saltOf(root / "c.keys")
     var r = readKeyFile(root / "c.keys", "pw")
-    check r.ok and r.keys.master.use() == K.master.use()
+    check r.ok and r.value.master.use() == K.master.use()
     check not readKeyFile(root / "d.keys", "pw").ok
-    check sealKeyFile(root / "e.keys", "pw", r.keys).ok
+    check sealKeyFile(root / "e.keys", "pw", r.value).ok
     check saltOf(root / "e.keys") == saltOf(root / "c.keys")
 
   # {.testKind: tkEdgeCase.}
@@ -60,7 +60,7 @@ suite "keys":
     removeDir(root); createDir(root)
     check commitManifest(root, 4'u64).ok
     var m = readManifest(root)
-    check m.ok and m.n == 4'u64
+    check m.ok and m.value == 4'u64
 
   # {.testKind: tkUnit.}
   test "per-batch rekey resets the epoch without a global rewrite":

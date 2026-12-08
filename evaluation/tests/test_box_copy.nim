@@ -26,7 +26,7 @@ proc shelf(name: string): BoxShelf {.role: helper.} =
   var
     dir = getTempDir() / "geist_box_copy" / name
   removeDir(dir)
-  result = openShelf(dir, rulesHere()).shelf
+  result = openShelf(dir, rulesHere()).value
 
 proc follow(H, C: BoxShelf, id: string): bool {.role: orchestrator.} =
   ## H/C/id: everything H has of this box handed to C, as a mover would.

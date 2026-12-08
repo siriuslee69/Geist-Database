@@ -10,26 +10,27 @@ import runePragmas
 import std/[os, strutils, tables, unittest]
 
 import geist
+import protocols/containers/answer
 
 proc spec(): Schema {.role: helper.} =
   ## A schema with identity and one column of every kind a file can hold.
   var
-    parsed: tuple[ok: bool, s: Schema, err: string] = parseSchemaSpec("Note",
+    parsed: Answer[Schema] = parseSchemaSpec("Note",
       "title:text,n:int,x:float,raw:bytes")
   doAssert parsed.ok, parsed.err
-  result = withIdentity(parsed.s)
+  result = withIdentity(parsed.value)
 
 proc rowOf(s: Schema, id: RowId, V: openArray[(string, string)]): Row {.
     role: helper.} =
   ## s/id/V: one row built the way the CLI builds one.
   var
     values: Table[string, string] = initTable[string, string]()
-    built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+    built: Answer[ByteSeq] = default(Answer[ByteSeq])
   for (k, v) in V:
     values[k] = v
   built = buildRow(s, values, SidecarStore(), id)
   doAssert built.ok, built.err
-  result = Row(data: built.data)
+  result = Row(data: built.value)
 
 proc allBytes(): string {.role: helper.} =
   ## Every byte 00..FF once: the hardest thing a text file has to hold.
@@ -66,35 +67,35 @@ suite "every kind of value survives every shape and format":
   # {.testKind: tkProperty.}
   test "rows and columns, JSON and TOML, hex and escaped: one answer":
     var
-      written: tuple[ok: bool, text: string, err: string] = (false, "", "")
-      back: tuple[ok: bool, t: TextTable, err: string] =
-        (false, TextTable(), "")
+      written: Answer[string] = default(Answer[string])
+      back: Answer[TextTable] =
+        default(Answer[TextTable])
       first: seq[seq[string]] = @[]
     for f in [dfToml, dfJson]:
       for h in [shRows, shColumns]:
         for b in [bfHex, bfEscaped]:
           written = tableText(spec(), sample(), styleOf(f, h, b))
           check written.ok
-          back = readTableText(written.text, f)
+          back = readTableText(written.value, f)
           check back.ok
           check back.err == ""
-          check back.t.cells.len == 3
-          check back.t.cells[0][5] == allBytes()
-          check back.t.cells[1][2] == "café 🌿"
-          check back.t.cells[0][0] == "18124389254678183937"
+          check back.value.cells.len == 3
+          check back.value.cells[0][5] == allBytes()
+          check back.value.cells[1][2] == "café 🌿"
+          check back.value.cells[0][0] == "18124389254678183937"
           if first.len == 0:
-            first = back.t.cells
-          check back.t.cells == first
+            first = back.value.cells
+          check back.value.cells == first
 
   # {.testKind: tkUnit.}
   test "the schema comes back as it was written":
     var
-      back: tuple[ok: bool, t: TextTable, err: string] = readTableText(
-        tableText(spec(), sample()).text, dfToml)
+      back: Answer[TextTable] = readTableText(
+        tableText(spec(), sample()).value, dfToml)
     check back.ok
-    check describeSchema(back.t.schema) == describeSchema(spec())
-    check back.t.schema.typeName == "Note"
-    check back.t.schema.hasIdentityColumns()
+    check describeSchema(back.value.schema) == describeSchema(spec())
+    check back.value.schema.typeName == "Note"
+    check back.value.schema.hasIdentityColumns()
 
   # {.testKind: tkUnit.}
   test "the two binary forms look the way Def. 2 says":
@@ -107,7 +108,7 @@ suite "every kind of value survives every shape and format":
   test "the transposed form is one list per column":
     var
       text: string = tableText(spec(), sample(),
-        styleOf(dfToml, shColumns, bfHex)).text
+        styleOf(dfToml, shColumns, bfHex)).value
     check "[columns]" in text
     check "[[rows]]" notin text
     check "n = [-42, 0, 9223372036854775807]" in text
@@ -115,21 +116,21 @@ suite "every kind of value survives every shape and format":
   # {.testKind: tkEdgeCase.}
   test "a table with no rows is written and read in both shapes":
     var
-      back: tuple[ok: bool, t: TextTable, err: string] =
-        (false, TextTable(), "")
+      back: Answer[TextTable] =
+        default(Answer[TextTable])
     for f in [dfToml, dfJson]:
       for h in [shRows, shColumns]:
         back = readTableText(tableText(spec(), newSeq[Row](),
-          styleOf(f, h, bfHex)).text, f)
+          styleOf(f, h, bfHex)).value, f)
         check back.ok
-        check back.t.cells.len == 0
+        check back.value.cells.len == 0
 
   # {.testKind: tkRegression.}
   test "rows rendered by the store and by the file agree":
     var
-      back: tuple[ok: bool, t: TextTable, err: string] = readTableText(
-        tableText(spec(), sample()).text, dfToml)
-    check back.t.cells[0][0 .. 4] == plainOf(sample())[0][0 .. 4]
+      back: Answer[TextTable] = readTableText(
+        tableText(spec(), sample()).value, dfToml)
+    check back.value.cells[0][0 .. 4] == plainOf(sample())[0][0 .. 4]
 
 suite "sealed columns: hidden in the file, opened only by the key":
 
@@ -138,18 +139,18 @@ suite "sealed columns: hidden in the file, opened only by the key":
     var
       key: Secret = newSealKey()
       style: TableTextStyle = styleOf(dfJson, shRows, bfHex)
-      written: tuple[ok: bool, text: string, err: string] = (false, "", "")
-      back: tuple[ok: bool, t: TextTable, err: string] =
-        (false, TextTable(), "")
+      written: Answer[string] = default(Answer[string])
+      back: Answer[TextTable] =
+        default(Answer[TextTable])
     style.sealed = @["title", "n"]
     written = tableText(spec(), sample(), style, key)
     check written.ok
-    check "café" notin written.text
-    check "-42" notin written.text
-    back = readTableText(written.text, dfJson, key)
+    check "café" notin written.value
+    check "-42" notin written.value
+    back = readTableText(written.value, dfJson, key)
     check back.ok
-    check back.t.cells[1][2] == "café 🌿"
-    check back.t.cells[0][3] == "-42"
+    check back.value.cells[1][2] == "café 🌿"
+    check back.value.cells[0][3] == "-42"
 
   # {.testKind: tkEdgeCase.}
   test "a wrong key, or no key, does not open it":
@@ -158,7 +159,7 @@ suite "sealed columns: hidden in the file, opened only by the key":
       text: string = ""
       other: Secret = newSealKey()
     style.sealed = @["raw"]
-    text = tableText(spec(), sample(), style, newSealKey()).text
+    text = tableText(spec(), sample(), style, newSealKey()).value
     check not readTableText(text, dfToml, other).ok
     check "need a key" in readTableText(text, dfToml).err
 
@@ -166,14 +167,14 @@ suite "sealed columns: hidden in the file, opened only by the key":
   test "a password keeps its salt in the file and opens again":
     var
       style: TableTextStyle = styleOf(dfToml, shRows, bfHex)
-      written: tuple[ok: bool, text: string, err: string] = (false, "", "")
+      written: Answer[string] = default(Answer[string])
     style.sealed = @["title"]
     written = tableText(spec(), sample(), style, "correct horse")
     check written.ok
-    check "salt = " in written.text
-    check readTableText(written.text, dfToml, "correct horse").t.cells[1][2] ==
+    check "salt = " in written.value
+    check readTableText(written.value, dfToml, "correct horse").value.cells[1][2] ==
       "café 🌿"
-    check not readTableText(written.text, dfToml, "wrong horse").ok
+    check not readTableText(written.value, dfToml, "wrong horse").ok
 
   # {.testKind: tkEdgeCase.}
   test "a key-sealed file asked for with a password says so":
@@ -181,7 +182,7 @@ suite "sealed columns: hidden in the file, opened only by the key":
       style: TableTextStyle = styleOf(dfToml, shRows, bfHex)
     style.sealed = @["title"]
     check "sealed with a key" in readTableText(tableText(spec(), sample(),
-      style, newSealKey()).text, dfToml, "pw").err
+      style, newSealKey()).value, dfToml, "pw").err
 
   # {.testKind: tkEdgeCase.}
   test "a sealed value moved to another column does not open there":
@@ -192,7 +193,7 @@ suite "sealed columns: hidden in the file, opened only by the key":
       sealedTitle: string = ""
       sealedRaw: string = ""
     style.sealed = @["title", "raw"]
-    text = tableText(spec(), sample()[1 .. 1], style, key).text
+    text = tableText(spec(), sample()[1 .. 1], style, key).value
     for line in text.splitLines():
       if line.startsWith("title = "): sealedTitle = line[8 .. ^1]
       if line.startsWith("raw = "): sealedRaw = line[6 .. ^1]
@@ -217,14 +218,14 @@ suite "a broken file is refused, naming row and field":
   # {.testKind: tkEdgeCase.}
   test "a field the schema does not have":
     var
-      text: string = tableText(spec(), sample()).text.replace(
+      text: string = tableText(spec(), sample()).value.replace(
         "title = \"\"", "titel = \"\"")
     check "no field 'titel'" in readTableText(text, dfToml).err
 
   # {.testKind: tkEdgeCase.}
   test "a value of the wrong kind":
     var
-      text: string = tableText(spec(), sample()).text.replace("n = 0",
+      text: string = tableText(spec(), sample()).value.replace("n = 0",
         "n = \"zero\"")
     check "row 1, field 'n': expects an integer" in
       readTableText(text, dfToml).err
@@ -233,7 +234,7 @@ suite "a broken file is refused, naming row and field":
   test "columns of different lengths":
     var
       text: string = tableText(spec(), sample(),
-        styleOf(dfToml, shColumns, bfHex)).text.replace(
+        styleOf(dfToml, shColumns, bfHex)).value.replace(
         "n = [-42, 0, 9223372036854775807]", "n = [-42, 0]")
     check "has 2 values" in readTableText(text, dfToml).err
 
@@ -242,7 +243,7 @@ suite "a broken file is refused, naming row and field":
     check not decodeBinary("abc", bfHex).ok
     check not decodeBinary("zz", bfHex).ok
     check "is not a byte" in decodeBinary("é🌿", bfEscaped).err
-    check decodeBinary("é", bfEscaped).data == @[0xE9'u8]
+    check decodeBinary("é", bfEscaped).value == @[0xE9'u8]
 
   # {.testKind: tkEdgeCase.}
   test "a file that is not a table file":
@@ -253,21 +254,21 @@ suite "a broken file is refused, naming row and field":
   # {.testKind: tkEdgeCase.}
   test "a missing cell is the column's zero":
     var
-      text: string = tableText(spec(), sample()).text.replace(
+      text: string = tableText(spec(), sample()).value.replace(
         "x = -0.001\n", "")
-      back: tuple[ok: bool, t: TextTable, err: string] =
+      back: Answer[TextTable] =
         readTableText(text, dfToml)
     check back.ok
-    check back.t.cells[2][4] == "0.0"
+    check back.value.cells[2][4] == "0.0"
 
 proc freshDb(name: string): Session {.role: helper.} =
   ## name: a new, empty database under the temp folder.
   var
     dir: string = getTempDir() / "geist_tabletext_test" / name
-    parsed: tuple[ok: bool, s: Schema, err: string] = parseSchemaSpec("Note",
+    parsed: Answer[Schema] = parseSchemaSpec("Note",
       "title:text,n:int,x:float,raw:bytes")
   removeDir(dir)
-  result = openSessionWithSchema(dir, "main", parsed.s, defaultGeistConfig(),
+  result = openSessionWithSchema(dir, "main", parsed.value, defaultGeistConfig(),
     "")
 
 suite "a Session exports and imports, all or nothing":
@@ -278,14 +279,14 @@ suite "a Session exports and imports, all or nothing":
       a: Session = freshDb("a")
       b: Session = freshDb("b")
       path: string = getTempDir() / "geist_tabletext_test" / "a.json"
-      done: tuple[ok: bool, added: int, err: string] = (false, 0, "")
+      done: Answer[int] = default(Answer[int])
     for r in sample():
       discard a.putRow(Row(data: r.data))
     check a.exportTable(path).ok
     check readFile(path).startsWith("{")
     done = b.importTable(path)
     check done.ok
-    check done.added == 3
+    check done.value == 3
     check b.rowIds() == a.rowIds()
     check renderRow(b.entries.schema, b.visibleRow(0).data) ==
       renderRow(a.entries.schema, a.visibleRow(0).data)
@@ -302,7 +303,7 @@ suite "a Session exports and imports, all or nothing":
     check a.exportTable(path).ok
     check a.importTable(path).ok
     check a.entryCount() == 3
-    check a.importTable(path, freshIds = true).added == 3
+    check a.importTable(path, freshIds = true).value == 3
     check a.entryCount() == 6
     a.close()
 
@@ -320,7 +321,7 @@ suite "a Session exports and imports, all or nothing":
     check "café" notin readFile(path)
     check not b.importTable(path, "nope").ok
     check b.entryCount() == 0
-    check b.importTable(path, "pw").added == 3
+    check b.importTable(path, "pw").value == 3
     check renderRow(b.entries.schema, b.visibleRow(1).data)[2] == "café 🌿"
     a.close()
     b.close()
@@ -330,7 +331,7 @@ suite "a Session exports and imports, all or nothing":
     var
       a: Session = freshDb("bad")
       path: string = getTempDir() / "geist_tabletext_test" / "bad.toml"
-      text: string = tableText(spec(), sample()).text
+      text: string = tableText(spec(), sample()).value
     writeFile(path, text.replace("x = -0.001", "x = \"lots\""))
     check "row 2" in a.importTable(path).err
     check a.entryCount() == 0
@@ -339,14 +340,14 @@ suite "a Session exports and imports, all or nothing":
   # {.testKind: tkEdgeCase.}
   test "a file with a field the database lacks is refused up front":
     var
-      parsed: tuple[ok: bool, s: Schema, err: string] = parseSchemaSpec(
+      parsed: Answer[Schema] = parseSchemaSpec(
         "Note", "title:text")
       dir: string = getTempDir() / "geist_tabletext_test" / "narrow"
       a: Session = default(Session)
       path: string = getTempDir() / "geist_tabletext_test" / "wide.toml"
     removeDir(dir)
-    a = openSessionWithSchema(dir, "main", parsed.s, defaultGeistConfig(), "")
-    writeFile(path, tableText(spec(), sample()).text)
+    a = openSessionWithSchema(dir, "main", parsed.value, defaultGeistConfig(), "")
+    writeFile(path, tableText(spec(), sample()).value)
     check "field 'n' this database does not" in a.importTable(path).err
     check a.entryCount() == 0
     a.close()

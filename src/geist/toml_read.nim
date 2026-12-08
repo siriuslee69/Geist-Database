@@ -60,7 +60,7 @@ proc builtInTextOf(path: string): tuple[found: bool, text: string] {.role: parse
     if x.name == extractFilename(path):
       return (true, x.text)
 
-proc tomlOf*(path: string): tuple[ok: bool, node: JsonNode, err: string] {.
+proc tomlOf*(path: string): Answer[JsonNode] {.
     role: parser, tag: "config|parsing|read".} =
   ## path: a TOML file, or nothing.
   ##
@@ -74,15 +74,15 @@ proc tomlOf*(path: string): tuple[ok: bool, node: JsonNode, err: string] {.
     built: tuple[found: bool, text: string] = builtInTextOf(path)
   if not fileExists(path) and built.found:
     try:
-      return (true, parseTomlNode(built.text), "")
+      return answer(parseTomlNode(built.text))
     except CatchableError as exc:
-      return (false, newJObject(), "built-in " & path & ": " & exc.msg)
+      return Answer[JsonNode](ok: false, value: newJObject(), err: "built-in " & path & ": " & exc.msg)
   if not fileExists(path):
-    return (true, newJObject(), "")
+    return answer(newJObject())
   try:
-    result = (true, parseTomlNode(readFile(path)), "")
+    result = answer(parseTomlNode(readFile(path)))
   except CatchableError as exc:
-    result = (false, newJObject(), path & ": " & exc.msg)
+    result = Answer[JsonNode](ok: false, value: newJObject(), err: path & ": " & exc.msg)
 
 proc section*(n: JsonNode, name: string): JsonNode {.role: parser,
     tag: "config|parsing".} =
@@ -133,26 +133,26 @@ proc overlayNames*(path: string): seq[string] {.role: parser,
     i = i + 1
 
 proc rubricOf*(path: string, overlays: seq[string] = overlayNames(path)):
-    tuple[ok: bool, node: JsonNode, err: string] {.role: parser,
+    Answer[JsonNode] {.role: parser,
     tag: "config|parsing|read".} =
   ## path: a settings file -> its top-level `[default]` table: the settings a
   ## program MAY change while it runs, from a command-line flag, a daemon
   ## option or a call in its own code. Everything else is compile time.
   ## overlays: as for `runtimeOf`; the build preset's file is laid over it.
   var
-    doc: tuple[ok: bool, node: JsonNode, err: string] = tomlOf(path)
-    layer: tuple[ok: bool, node: JsonNode, err: string] = (true, nil, "")
+    doc: Answer[JsonNode] = tomlOf(path)
+    layer: Answer[JsonNode] = answer[JsonNode](nil)
   if not doc.ok:
-    return (false, newJObject(), doc.err)
-  result = (true, doc.node.section("default"), "")
+    return Answer[JsonNode](ok: false, value: newJObject(), err: doc.err)
+  result = answer(doc.value.section("default"))
   for f in overlays:
     layer = tomlOf(f)
     if not layer.ok:
-      return (false, newJObject(), layer.err)
-    result.node.layOver(layer.node.section("default"))
+      return Answer[JsonNode](ok: false, value: newJObject(), err: layer.err)
+    result.value.layOver(layer.value.section("default"))
 
 proc runtimeOf*(path: string, overlays: seq[string] = overlayNames(path)):
-    tuple[ok: bool, node: JsonNode, err: string] {.role: parser,
+    Answer[JsonNode] {.role: parser,
     tag: "config|parsing|read".} =
   ## path: a settings file -> its `[runtime]` table.
   ## overlays: files whose `[runtime]` is laid over it, in order. By default
@@ -164,16 +164,16 @@ proc runtimeOf*(path: string, overlays: seq[string] = overlayNames(path)):
   ## Missing files are fine: "no settings" is a valid state. A file that
   ## is there and will not parse stops here, whichever layer it is.
   var
-    doc: tuple[ok: bool, node: JsonNode, err: string] = tomlOf(path)
-    layer: tuple[ok: bool, node: JsonNode, err: string] = (true, nil, "")
+    doc: Answer[JsonNode] = tomlOf(path)
+    layer: Answer[JsonNode] = answer[JsonNode](nil)
   if not doc.ok:
-    return (false, newJObject(), doc.err)
-  result = (true, doc.node.section("runtime"), "")
+    return Answer[JsonNode](ok: false, value: newJObject(), err: doc.err)
+  result = answer(doc.value.section("runtime"))
   for f in overlays:
     layer = tomlOf(f)
     if not layer.ok:
-      return (false, newJObject(), layer.err)
-    result.node.layOver(layer.node.section("runtime"))
+      return Answer[JsonNode](ok: false, value: newJObject(), err: layer.err)
+    result.value.layOver(layer.value.section("runtime"))
 
 proc checkKeys*(n: JsonNode, known: openArray[string],
     where: string): string {.role: sanitizer,

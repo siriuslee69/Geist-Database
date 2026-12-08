@@ -40,6 +40,7 @@ import ./tabletext
 import ./tableread
 import ./sessioncore
 import ./sessionview
+import protocols/containers/answer
 
 export tabletext, tableread
 
@@ -54,14 +55,13 @@ proc visibleRows*(s: Session): seq[Row] {.role: dataFetcher,
     result.add s.visibleRow(i)
     i = i + 1'u32
 
-proc writeTable(path: string, t: tuple[ok: bool, text: string,
-    err: string]): tuple[ok: bool, err: string] {.role: dataWriter,
+proc writeTable(path: string, t: Answer[string]): tuple[ok: bool, err: string] {.role: dataWriter,
     tag: "db|storageIo|write".} =
   ## path/t: the rendered file, written -- or why it was not.
   if not t.ok:
     return (false, t.err)
   try:
-    writeFile(path, t.text)
+    writeFile(path, t.value)
     result = (true, "")
   except IOError as exc:
     result = (false, path & ": " & exc.msg)
@@ -122,7 +122,7 @@ proc checkRows(S: Session, t: TextTable): string {.role: sanitizer,
   ## database refuses -- "abc" for an int -- is found before anything is
   ## stored. Returns the first refusal, or nothing.
   var
-    built: tuple[ok: bool, data: ByteSeq, err: string] = (true, @[], "")
+    built: Answer[ByteSeq] = answer[ByteSeq](@[])
     i: int = 0
   while i < t.cells.len:
     built = buildRow(S.entries.schema, t.cellValues(i), S.sidecarStore,
@@ -137,16 +137,16 @@ proc storeRows(S: var Session, t: TextTable, freshIds: bool): int {.
   ## `checkRows` cannot see in advance: a full disk, a read-only session.
   var
     ident: tuple[id: RowId, flags: uint64] = (0'u64, 0'u64)
-    built: tuple[ok: bool, data: ByteSeq, err: string] = (true, @[], "")
+    built: Answer[ByteSeq] = answer[ByteSeq](@[])
   while result < t.cells.len:
     ident = S.identityFor(t, result, freshIds)
     built = buildRow(S.entries.schema, t.cellValues(result),
       S.sidecarStore, ident.id, ident.flags)
-    discard S.putRow(Row(data: built.data))
+    discard S.putRow(Row(data: built.value))
     result = result + 1
 
 proc importRows*(S: var Session, t: TextTable,
-    freshIds: bool = false): tuple[ok: bool, added: int, err: string] {.
+    freshIds: bool = false): Answer[int] {.
     role: orchestrator, tag: "appApi|db|write".} =
   ## S: the open database, writable.
   ## t: a table file already read (`readTableFile`).
@@ -159,28 +159,28 @@ proc importRows*(S: var Session, t: TextTable,
   if refused.len == 0:
     refused = S.checkRows(t)
   if refused.len > 0:
-    return (false, 0, refused)
+    return refuse[int](refused)
   try:
-    result = (true, S.storeRows(t, freshIds), "")
+    result = answer(S.storeRows(t, freshIds))
   except CatchableError as exc:
-    result = (false, 0, exc.msg)
+    result = refuse[int](exc.msg)
 
 proc importTable*[K: Secret | string](S: var Session, path: string,
-    sealer: K, freshIds: bool = false): tuple[ok: bool, added: int,
-    err: string] {.role: orchestrator,
+    sealer: K, freshIds: bool = false): Answer[int] {.
+        role: orchestrator,
     tag: "appApi|cryptoBoundary|db|storageIo|write".} =
   ## S/path: the database, and a .json or .toml table file.
   ## sealer: the key or password that opens the file's sealed columns.
   ## freshIds: see the table at the top.
   var
-    got: tuple[ok: bool, t: TextTable, err: string] =
+    got: Answer[TextTable] =
       readTableFile(path, sealer)
   if not got.ok:
-    return (false, 0, got.err)
-  result = S.importRows(got.t, freshIds)
+    return refuse[int](got.err)
+  result = S.importRows(got.value, freshIds)
 
 proc importTable*(S: var Session, path: string,
-    freshIds: bool = false): tuple[ok: bool, added: int, err: string] {.
+    freshIds: bool = false): Answer[int] {.
     role: orchestrator, tag: "appApi|db|storageIo|write".} =
   ## S/path/freshIds: as above, nothing sealed.
   result = S.importTable(path, initSecret([]), freshIds)

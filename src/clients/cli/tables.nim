@@ -27,6 +27,7 @@ import ../../geist
 import ../../geist/keyfolder
 import ./common
 import ./keys
+import protocols/containers/answer
 
 proc tableStyleOf(o: Options): TableTextStyle {.role: parser,
     tag: "cli|parsing".} =
@@ -70,8 +71,8 @@ proc exportedBy(o: Options, db: Session, path: string,
     return db.exportTable(path, style, sealKeyOf(o).value)
   result = db.exportTable(path, style)
 
-proc readBy(o: Options, path: string): tuple[ok: bool, t: TextTable,
-    err: string] {.role: orchestrator, tag: "cli|cryptoBoundary|read".} =
+proc readBy(o: Options, path: string): Answer[TextTable] {.
+    role: orchestrator, tag: "cli|cryptoBoundary|read".} =
   ## o/path: the file read, opened the way the options say.
   if o.sealPasswordFile.len > 0:
     return readTableFile(path, sealPassword(o))
@@ -101,9 +102,9 @@ proc cmdImport*(o: Options) {.role: actor,
   ## o: options with one file argument. A database that does not exist yet
   ## is created from the file's own schema.
   var
-    got: tuple[ok: bool, t: TextTable, err: string] =
-      (false, TextTable(), "")
-    done: tuple[ok: bool, added: int, err: string] = (false, 0, "")
+    got: Answer[TextTable] =
+      default(Answer[TextTable])
+    done: Answer[int] = default(Answer[int])
     saved: tuple[ok: bool, err: string] = (false, "")
     db: Session = default(Session)
   if o.args.len != 1:
@@ -111,12 +112,12 @@ proc cmdImport*(o: Options) {.role: actor,
   got = readBy(o, o.args[0])
   if not got.ok:
     fail(got.err)
-  db = openDirect(o, withoutIdentity(got.t.schema), forWriting = true)
-  done = db.importRows(got.t, o.freshIds)
+  db = openDirect(o, withoutIdentity(got.value.schema), forWriting = true)
+  done = db.importRows(got.value, o.freshIds)
   if not done.ok:
     fail(done.err)
   saved = db.save()
   if not saved.ok:
     fail(saved.err)
   db.close()
-  echo "imported ", done.added, " rows from ", o.args[0]
+  echo "imported ", done.value, " rows from ", o.args[0]

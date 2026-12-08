@@ -32,6 +32,7 @@ import ./backup
 import ./keys
 import ./crypto/batch
 import ./crypto/column
+import protocols/containers/answer
 
 type
   FollowStep* {.role: truthState, tag: "appApi|db|status|types".} = tuple
@@ -202,16 +203,16 @@ proc verifyGeneration*(baseDir, baseName: string, n: uint64,
   ## the one mistake the manifest cannot undo.
   var
     g: Generation = default(Generation)
-    idx: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
-    led: tuple[ok: bool, ledgers: seq[Ledger], err: string] = (false, @[], "")
+    idx: Answer[GeistFile] =
+      default(Answer[GeistFile])
+    led: Answer[seq[Ledger]] = default(Answer[seq[Ledger]])
   g = generationPaths(baseDir, baseName, n)
   idx = readIndex(g.dataPath)
   if not idx.ok:
     return (false, "generation " & $n & " is unreadable: " & idx.err)
-  if idx.f.header.generation != n:
+  if idx.value.header.generation != n:
     return (false, "generation " & $n & " carries header generation " &
-      $idx.f.header.generation)
+      $idx.value.header.generation)
   if not encrypted:
     return (true, "")
   if not fileExists(g.keyPath):
@@ -426,20 +427,20 @@ proc loadKeys(S: var Session, password: string) {.role: decryptor,
   ## row already written, so it raises instead. No key file yet is a new
   ## store, and gets a fresh set.
   var
-    loadedKeys: tuple[ok: bool, keys: KeySet, err: string] =
-      (false, default(KeySet), "")
-    loadedLedger: tuple[ok: bool, ledgers: seq[Ledger], err: string] =
+    loadedKeys: Answer[KeySet] =
+      default(Answer[KeySet])
+    loadedLedger: Answer[seq[Ledger]] =
       readLedgerFile(S.ledgerPath())
   if fileExists(S.keyPath()):
     loadedKeys = readKeyFile(S.keyPath(), password)
     if not loadedKeys.ok:
       raise newException(IOError, loadedKeys.err)
-    S.keySet = loadedKeys.keys
+    S.keySet = loadedKeys.value
   else:
     S.keySet = newKeySet()
     discard S.keySet.allocKeyRef("initial")
   if loadedLedger.ok:
-    S.adoptLedgers(loadedLedger.ledgers)
+    S.adoptLedgers(loadedLedger.value)
   elif fileExists(S.ledgerPath()):
     raise newException(IOError, loadedLedger.err)
 
@@ -489,25 +490,25 @@ proc loadClusters(S: var Session) {.role: orchestrator,
   ## S: meta, journal and entries from the live file, opened. A store with
   ## no file yet keeps the empty clusters `loadStore` made.
   var
-    index: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    index: Answer[GeistFile] =
+      default(Answer[GeistFile])
     got: tuple[found: bool, c: ClusterBuild] = (false, default(ClusterBuild))
   if not fileExists(S.dataPath()):
     return
   index = readIndex(S.dataPath())
   if not index.ok:
     raise newException(IOError, index.err)
-  got = S.readRole(index.f, crMeta)
+  got = S.readRole(index.value, crMeta)
   S.requirePresent(got.found, S.metaLedger, "meta")
   if got.found:
     S.meta = got.c
     S.openRecords(S.meta, S.metaLedger)
-  got = S.readRole(index.f, crJournal)
+  got = S.readRole(index.value, crJournal)
   S.requirePresent(got.found, S.journalLedger, "journal")
   if got.found:
     S.journal = got.c
     S.openRecords(S.journal, S.journalLedger)
-  got = S.readRole(index.f, crEntry)
+  got = S.readRole(index.value, crEntry)
   S.requirePresent(got.found, S.ledger, "entries")
   if got.found:
     S.entries = got.c
@@ -527,8 +528,8 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
     resolved: tuple[n: uint64, repaired: bool] = (0'u64, false)
     schema: Schema = default(Schema)
     recordSchema: Schema = default(Schema)
-    applied: tuple[ok: bool, s: Schema, err: string] =
-      (false, default(Schema), "")
+    applied: Answer[Schema] =
+      default(Answer[Schema])
   # The manifest names the live generation; `resolveGeneration` is what
   # happens when that generation will not read back.
   resolved = resolveGeneration(baseDir, baseName, S.encrypted)
@@ -561,7 +562,7 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
       if S.config.rowIdentity: withIdentity(schemaIn) else: schemaIn)
     if not applied.ok:
       raise newException(ValueError, applied.err)
-    schema = applied.s
+    schema = applied.value
   S.live = initLiveIndex()
   S.entries = initClusterBuild(crEntry, cmAppend, schema,
     S.sidecarStore, 0'u16,
@@ -618,8 +619,8 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
   ## behaviour is to show the data and refuse the writes.
   var
     validated: tuple[ok: bool, err: string] = (false, "")
-    claimed: tuple[ok: bool, lease: Lease, err: string] =
-      (false, default(Lease), "")
+    claimed: Answer[Lease] =
+      default(Answer[Lease])
     folderCheck: FolderCheck = default(FolderCheck)
     paramsLoaded: ParamsLoad = default(ParamsLoad)
   result.config = normalizeGeistConfig(c)
@@ -665,7 +666,7 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
   else:
     claimed = acquireLease(baseDir)
     if claimed.ok:
-      result.writeLease = claimed.lease
+      result.writeLease = claimed.value
     else:
       result.readOnly = true
       result.leaseHolder = claimed.err

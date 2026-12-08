@@ -12,10 +12,11 @@ import runePragmas
 import ./store
 import ./keys
 import ./sessioncore
+import protocols/containers/answer
 
 ## --------------------------- observation ----------------------------
 
-proc observe*(path: string): tuple[ok: bool, f: GeistFile, err: string] {.
+proc observe*(path: string): Answer[GeistFile] {.
     role: dataFetcher, tag: "appApi|db|read|status".} =
   ## path: a Geist file this process does NOT own.
   ## Reads only the header and cluster index, so a daemon can follow a
@@ -34,12 +35,12 @@ proc observeStore*(baseDir: string,
   ## index, so the next call can tell "the file moved on" from "the rows
   ## changed".
   var
-    idx: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    idx: Answer[GeistFile] =
+      default(Answer[GeistFile])
   result.path = liveDataPath(baseDir, baseName)
   idx = readIndex(result.path)
   result.ok = idx.ok
-  result.f = idx.f
+  result.f = idx.value
   result.err = idx.err
 
 proc followStore*(before: GeistFile, baseDir: string,

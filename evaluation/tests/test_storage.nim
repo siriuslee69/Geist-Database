@@ -160,7 +160,7 @@ suite "several roots":
     createDir(parentDir(moved))
     moveFile(store.storedAt(refLocator(rf)), moved)
     check store.storedAt(refLocator(rf)).startsWith(second)
-    check store.getSidecar(rf).data == bytesOf("payload one, long enough to keep")
+    check store.getSidecar(rf).value == bytesOf("payload one, long enough to keep")
 
   # {.testKind: tkEdgeCase.}
   test "a root whose folder is not there is never written into":

@@ -39,6 +39,7 @@ import ./format
 import ./textfile
 import ./storage
 import ./trust
+import protocols/containers/answer
 
 const
   sidecarFolderName*: string = ".geist-sidecar"
@@ -260,8 +261,8 @@ type
     target*: string
 
   SidecarProvider* {.role: dataFetcher, tag: "sidecar|storageIo|read".} = proc (
-    s: SidecarStore, hash: ByteSeq, note: SidecarNote, trust: NoteTrust): tuple[
-    ok: bool, data: ByteSeq, err: string] {.closure, gcsafe.}
+    s: SidecarStore, hash: ByteSeq, note: SidecarNote, trust: NoteTrust): Answer[ByteSeq] {.
+        closure, gcsafe.}
     ## s/hash: asked for the payload of a hash that `s` has no file for.
     ## note/trust: the note beside it, already parsed, and how far Geist trusts it.
     ##   With no note at all, note.hash is empty and trust is ntNone.
@@ -301,32 +302,32 @@ proc locatorText*(l: SidecarLocator): string {.role: helper,
       ("size", $l.size), ("name", l.name), ("target", l.target)]
   result = renderFile(pairs)
 
-proc parseLocator*(text: string): tuple[ok: bool, loc: SidecarLocator,
-    err: string] {.role: parser, tag: "sidecar|read".} =
+proc parseLocator*(text: string): Answer[SidecarLocator] {.
+    role: parser, tag: "sidecar|read".} =
   ## text: a locator file. Refused when the digest does not match or a field is
   ## missing: a locator that cannot be trusted names nothing.
   var
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
+    got: Answer[Table[string, string]] =
       parseKeyFile(text)
   if not got.ok:
     result.err = got.err
     return
   for key in ["kind", "hash", "size", "target"]:
-    if not got.pairs.hasKey(key):
+    if not got.value.hasKey(key):
       result.err = "a locator must say " & key
       return
-  result.loc.kind = got.pairs["kind"]
-  result.loc.hash = unhexText(got.pairs["hash"])
-  if result.loc.hash.len == 0:
+  result.value.kind = got.value["kind"]
+  result.value.hash = unhexText(got.value["hash"])
+  if result.value.hash.len == 0:
     result.err = "a locator's hash is not hex"
     return
   try:
-    result.loc.size = parseBiggestInt(got.pairs["size"])
+    result.value.size = parseBiggestInt(got.value["size"])
   except ValueError:
     result.err = "a locator's size is not a number"
     return
-  result.loc.name = got.pairs.getOrDefault("name", "")
-  result.loc.target = got.pairs["target"]
+  result.value.name = got.value.getOrDefault("name", "")
+  result.value.target = got.value["target"]
   result.ok = true
 
 proc putLocator*(s: SidecarStore, l: SidecarLocator): tuple[ok: bool, err: string] {.
@@ -352,10 +353,10 @@ proc applyTrust*(s: var SidecarStore, path: string, trustUnsigned: bool) {.
   ## `path` ("" is the default place), and the unsafe-retrieval policy. A file that
   ## cannot be read is recorded in trustErr, and notes are then refused.
   var
-    loaded: tuple[ok: bool, table: TrustTable, err: string] = (false, TrustTable(), "")
+    loaded: Answer[TrustTable] = default(Answer[TrustTable])
   loaded = loadTrustFile(path)
   if loaded.ok:
-    s.trust = loaded.table
+    s.trust = loaded.value
     s.trustErr = ""
   else:
     s.trust = TrustTable()
@@ -402,8 +403,8 @@ proc hashFileFor*(k: HashKind, path: string): ByteSeq {.role: parser,
   else:
     result = geistHash(k, cast[ByteSeq](readFile(path)), fullDigestBytes)
 
-proc readProvided*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
-    err: string] {.role: dataFetcher, tag: "sidecar|storageIo|read".} =
+proc readProvided*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
+    role: dataFetcher, tag: "sidecar|storageIo|read".} =
   ## s/r: the payload of a row that has no file here. Its note, if there is one, is
   ## read and checked first (trust.nim):
   ##   a note that does not read, or names another payload -> refused
@@ -412,9 +413,8 @@ proc readProvided*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
   ##       `trustUnsigned` says a hash alone is enough; then it is counted
   ## Only then the provider is asked. Its bytes are checked against the row's hash.
   var
-    got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
-    parsed: tuple[ok: bool, note: SidecarNote, err: string] = (false, SidecarNote(),
-      "")
+    got: Answer[ByteSeq] = default(Answer[ByteSeq])
+    parsed: Answer[SidecarNote] = default(Answer[SidecarNote])
     note: SidecarNote = SidecarNote()
     trust: NoteTrust = ntNone
     check: ByteSeq = @[]
@@ -429,11 +429,11 @@ proc readProvided*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
       result.err = "the note beside payload " & hexText(r.hash)[0 .. 15] &
         "... cannot be trusted: " & parsed.err
       return
-    if parsed.note.hash != r.hash:
+    if parsed.value.hash != r.hash:
       result.err = "the note beside payload " & hexText(r.hash)[0 .. 15] &
         "... names another payload"
       return
-    note = parsed.note
+    note = parsed.value
     trust = trustOf(note, s.trust)
   if trust == ntBad:
     result.err = "the note for payload " & hexText(r.hash)[0 .. 15] &
@@ -455,55 +455,55 @@ proc readProvided*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
   if not got.ok:
     result.err = got.err
     return
-  check = geistHash(s.hash, got.data, r.hash.len)
+  check = geistHash(s.hash, got.value, r.hash.len)
   if not constantTimeEq(check, r.hash):
     result.err = "the provider returned bytes that fail hash verification for " &
       hexText(r.hash)[0 .. 15] & "..."
     return
   if trust != ntSigned:
     gUnsafeReads = gUnsafeReads + 1'u32
-  result.data = got.data
+  result.value = got.value
   result.ok = true
 
-proc readLocated*(s: SidecarStore, r: Ref, lf: string): tuple[ok: bool,
-    data: ByteSeq, err: string] {.role: dataFetcher, tag: "sidecar|storageIo|read".} =
+proc readLocated*(s: SidecarStore, r: Ref, lf: string): Answer[ByteSeq] {.
+    role: dataFetcher, tag: "sidecar|storageIo|read".} =
   ## s/r/lf: the payload of a reference whose locator is `lf`. Its locator names
   ## where the bytes lie, and they are verified against the row's hash before they
   ## are returned. A file that changed since it was tracked is refused.
   var
-    parsed: tuple[ok: bool, loc: SidecarLocator, err: string] =
+    parsed: Answer[SidecarLocator] =
       parseLocator(readFile(lf))
     check: ByteSeq = @[]
   if not parsed.ok:
     result.err = "locator " & lf & " cannot be trusted: " & parsed.err
     return
-  if parsed.loc.hash != r.hash:
+  if parsed.value.hash != r.hash:
     result.err = "locator " & lf & " names another payload than the row does"
     return
-  if parsed.loc.kind != "path":
-    result.err = "locator " & lf & " has an unknown kind '" & parsed.loc.kind & "'"
+  if parsed.value.kind != "path":
+    result.err = "locator " & lf & " has an unknown kind '" & parsed.value.kind & "'"
     return
-  if not fileExists(parsed.loc.target):
-    result.err = "tracked file is missing: " & parsed.loc.target
+  if not fileExists(parsed.value.target):
+    result.err = "tracked file is missing: " & parsed.value.target
     return
-  if getFileSize(parsed.loc.target) != parsed.loc.size:
-    result.err = "tracked file changed size since it was tracked: " & parsed.loc.target
+  if getFileSize(parsed.value.target) != parsed.value.size:
+    result.err = "tracked file changed size since it was tracked: " & parsed.value.target
     return
-  check = hashFileFor(s.hash, parsed.loc.target)
+  check = hashFileFor(s.hash, parsed.value.target)
   if not constantTimeEq(check, r.hash):
     result.err = "tracked file failed hash verification (its content changed): " &
-      parsed.loc.target
+      parsed.value.target
     return
-  result.data = cast[ByteSeq](readFile(parsed.loc.target))
+  result.value = cast[ByteSeq](readFile(parsed.value.target))
   result.ok = true
 
-proc getSidecar*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
-    err: string] {.role: dataFetcher,
+proc getSidecar*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
+    role: dataFetcher,
     tag: "sidecar|storageIo|read".} =
   ## s: sidecar store to read from.
   ## r: reference produced by `putSidecar`; its hash is re-verified.
   when not sidecarsCompiled:
-    return (false, @[], "this build was compiled with sidecars off, so a row " &
+    return refuse[ByteSeq]("this build was compiled with sidecars off, so a row " &
       "that names a sidecar cannot be read; build with [define] sidecars = true")
   var
     full: string = ""
@@ -512,8 +512,7 @@ proc getSidecar*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
     check: ByteSeq = @[]
     locator: string = ""
   if not validRef(r):
-    return (false, @[],
-      "sidecar reference has no full-width hash, so it addresses nothing")
+    return refuse[ByteSeq]("sidecar reference has no full-width hash, so it addresses nothing")
   locator = r.refLocator()
   full = s.storedAt(locator)
   if full.len == 0:
@@ -522,14 +521,14 @@ proc getSidecar*(s: SidecarStore, r: Ref): tuple[ok: bool, data: ByteSeq,
       return readLocated(s, r, lf)
     return readProvided(s, r)
   raw = readFile(full)
-  result.data = cast[ByteSeq](raw)
+  result.value = cast[ByteSeq](raw)
   # Re-hashing is the integrity check, not overhead: the path only says
   # WHERE the bytes are, and the row's committed hash is what says they
   # are the right bytes. That hash is inside a Merkle leaf, so a tampered
   # payload cannot be made to verify without forging the root.
-  check = geistHash(s.hash, result.data, r.hash.len)
+  check = geistHash(s.hash, result.value, r.hash.len)
   if not constantTimeEq(check, r.hash):
-    return (false, @[], "sidecar payload failed hash verification: " & locator)
+    return refuse[ByteSeq]("sidecar payload failed hash verification: " & locator)
   result.ok = true
 
 proc encodeRef*(r: Ref): ByteSeq {.role: encryptor,

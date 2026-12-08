@@ -11,7 +11,7 @@ proc fresh(name: string): Accounts {.role: helper.} =
   var
     dir = getTempDir() / "geist_accounts" / name
   removeDir(dir)
-  result = openAccounts(dir).accounts
+  result = openAccounts(dir).value
 
 proc h(v: uint8): seq[uint8] {.role: helper.} =
   ## v: a test login hash.
@@ -24,10 +24,10 @@ suite "accounts":
     var
       A = fresh("make")
       c = A.createAccount("alice", h(1), [9'u8], [8'u8], "key1", 5)
-    check c.ok and c.id.len == 32
-    check A.accountOfKey("key1") == c.id
+    check c.ok and c.value.len == 32
+    check A.accountOfKey("key1") == c.value
     var l = A.checkAccountLogin("alice", h(1))
-    check l.ok and l.id == c.id and l.settings == @[9'u8] and l.sealedMaster == @[8'u8]
+    check l.ok and l.id == c.value and l.settings == @[9'u8] and l.sealedMaster == @[8'u8]
     A.closeAccounts()
 
   # {.testKind: tkEdgeCase, covers: "createAccount".}
@@ -54,7 +54,7 @@ suite "accounts":
   test "asking for a name that does not exist looks like one that does":
     var
       A = fresh("decoy")
-      real = A.createAccount("alice", h(1), [], [], "k", 5).id
+      real = A.createAccount("alice", h(1), [], [], "k", 5).value
     check A.accountIdOf("alice") == real
     check A.accountIdOf("ghost").len == real.len
     check A.accountIdOf("ghost") == A.accountIdOf("ghost")
@@ -66,7 +66,7 @@ suite "accounts":
   test "a new device logs in and joins; a lost one is removed":
     var
       A = fresh("dev")
-      id = A.createAccount("alice", h(1), [], [], "phone", 5).id
+      id = A.createAccount("alice", h(1), [], [], "phone", 5).value
     check not A.addAccountKey("alice", h(9), "laptop", 6).ok
     check A.accountOfKey("laptop") == ""
     check A.addAccountKey("alice", h(1), "laptop", 6).ok
@@ -93,7 +93,7 @@ suite "accounts":
   test "a new password replaces all three parts at once":
     var
       A = fresh("pw")
-      id = A.createAccount("alice", h(1), [1'u8], [1'u8], "k", 5).id
+      id = A.createAccount("alice", h(1), [1'u8], [1'u8], "k", 5).value
     check A.changeAccountPassword(id, h(2), [2'u8], [2'u8], 6)
     check not A.checkAccountLogin("alice", h(1)).ok
     check A.checkAccountLogin("alice", h(2)).sealedMaster == @[2'u8]
@@ -105,12 +105,12 @@ suite "accounts":
       dir = getTempDir() / "geist_accounts" / "back"
     removeDir(dir)
     var
-      A = openAccounts(dir).accounts
-      id = A.createAccount("alice", h(1), [], [], "k", 5).id
+      A = openAccounts(dir).value
+      id = A.createAccount("alice", h(1), [], [], "k", 5).value
       decoy = A.accountIdOf("ghost")
     check A.addAccountKey("alice", h(1), "k2", 6).ok
     A.closeAccounts()
-    A = openAccounts(dir).accounts
+    A = openAccounts(dir).value
     check A.accountOfKey("k2") == id
     check A.accountIdOf("ghost") == decoy
     check A.checkAccountLogin("alice", h(1)).ok

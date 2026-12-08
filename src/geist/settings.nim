@@ -30,6 +30,7 @@ import ./toml_read
 import ./layout
 import ./types
 import ./storage
+import protocols/containers/answer
 
 const
   userConfigName* = "userconfig.toml"
@@ -106,8 +107,8 @@ proc builtinDefaults*(): GeistDefaults {.role: configurator, stage: stDone,
   result.backupEverySeconds = 0'u32
   result.rowIdentity = true
 
-proc loadGeistDefaults*(path: string = libraryConfigName): tuple[ok: bool,
-    defaults: GeistDefaults, err: string] {.role: configurator,
+proc loadGeistDefaults*(path: string = libraryConfigName): Answer[GeistDefaults] {.
+    role: configurator,
     tag: "config|parsing|read".} =
   ## path: `configs/default.toml`, relative to the working directory
   ## unless given. Only its `[runtime]` table is read, with the build
@@ -127,76 +128,76 @@ proc loadGeistDefaults*(path: string = libraryConfigName): tuple[ok: bool,
   ## build has no algorithms to name -- keeping it here is what used to
   ## drag the whole AME stack into a program that only writes rows.
   var
-    doc: tuple[ok: bool, node: JsonNode, err: string] =
-      (false, default(JsonNode), "")
-    rubric: tuple[ok: bool, node: JsonNode, err: string] =
-      (false, default(JsonNode), "")
+    doc: Answer[JsonNode] =
+      default(Answer[JsonNode])
+    rubric: Answer[JsonNode] =
+      default(Answer[JsonNode])
     storage: JsonNode = default(JsonNode)
     backup: JsonNode = default(JsonNode)
     complaint: string = ""
-  result.defaults = builtinDefaults()
+  result.value = builtinDefaults()
   doc = runtimeOf(path)
   if not doc.ok:
-    return (false, result.defaults, doc.err)
+    return Answer[GeistDefaults](ok: false, value: result.value, err: doc.err)
   rubric = rubricOf(path)
   if not rubric.ok:
-    return (false, result.defaults, rubric.err)
-  complaint = checkKeys(rubric.node, ["sidecars", "sidecarThreshold", "follow", "unsafeRetrieval", "trustedKeys",
+    return Answer[GeistDefaults](ok: false, value: result.value, err: rubric.err)
+  complaint = checkKeys(rubric.value, ["sidecars", "sidecarThreshold", "follow", "unsafeRetrieval", "trustedKeys",
     "storage", "storagePolicy"], "[default]")
   if complaint.len > 0:
-    return (false, result.defaults, complaint)
-  result.defaults.sidecars = rubric.node.setting("sidecars",
-    result.defaults.sidecars)
-  result.defaults.sidecarsNamed = rubric.node.hasKey("sidecars")
-  result.defaults.sidecarThreshold = rubric.node.setting("sidecarThreshold",
-    result.defaults.sidecarThreshold)
-  result.defaults.follow = rubric.node.setting("follow", result.defaults.follow)
-  result.defaults.storagePaths = rubric.node.setting("storage",
-    result.defaults.storagePaths)
-  result.defaults.unsafeRetrieval = rubric.node.setting("unsafeRetrieval",
-    result.defaults.unsafeRetrieval)
-  result.defaults.trustedKeys = rubric.node.setting("trustedKeys",
-    result.defaults.trustedKeys)
-  result.defaults.storagePolicy = rubric.node.setting("storagePolicy",
-    result.defaults.storagePolicy)
-  storage = doc.node.section("storage")
-  backup = doc.node.section("backup")
+    return Answer[GeistDefaults](ok: false, value: result.value, err: complaint)
+  result.value.sidecars = rubric.value.setting("sidecars",
+    result.value.sidecars)
+  result.value.sidecarsNamed = rubric.value.hasKey("sidecars")
+  result.value.sidecarThreshold = rubric.value.setting("sidecarThreshold",
+    result.value.sidecarThreshold)
+  result.value.follow = rubric.value.setting("follow", result.value.follow)
+  result.value.storagePaths = rubric.value.setting("storage",
+    result.value.storagePaths)
+  result.value.unsafeRetrieval = rubric.value.setting("unsafeRetrieval",
+    result.value.unsafeRetrieval)
+  result.value.trustedKeys = rubric.value.setting("trustedKeys",
+    result.value.trustedKeys)
+  result.value.storagePolicy = rubric.value.setting("storagePolicy",
+    result.value.storagePolicy)
+  storage = doc.value.section("storage")
+  backup = doc.value.section("backup")
   complaint = checkKeys(storage,
     ["preset", "sidecarThreshold", "rowIdentity", "transpose",
      "transposeEverySeconds"], "[runtime.storage]")
   if complaint.len > 0:
-    return (false, result.defaults, complaint)
+    return Answer[GeistDefaults](ok: false, value: result.value, err: complaint)
   complaint = checkKeys(backup, ["copies", "everySeconds"], "[runtime.backup]")
   if complaint.len > 0:
-    return (false, result.defaults, complaint)
-  result.defaults.preset = storage.setting("preset", result.defaults.preset)
-  result.defaults.sidecarThreshold = storage.setting("sidecarThreshold",
-    result.defaults.sidecarThreshold)
-  result.defaults.rowIdentity = storage.setting("rowIdentity",
-    result.defaults.rowIdentity)
-  result.defaults.rowIdentityNamed = storage.hasKey("rowIdentity")
-  result.defaults.transpose = storage.setting("transpose",
-    result.defaults.transpose)
-  result.defaults.transposeEverySeconds = storage.setting(
-    "transposeEverySeconds", result.defaults.transposeEverySeconds)
-  result.defaults.backupCopies = backup.setting("copies",
-    result.defaults.backupCopies)
-  result.defaults.backupEverySeconds = backup.setting("everySeconds",
-    result.defaults.backupEverySeconds)
+    return Answer[GeistDefaults](ok: false, value: result.value, err: complaint)
+  result.value.preset = storage.setting("preset", result.value.preset)
+  result.value.sidecarThreshold = storage.setting("sidecarThreshold",
+    result.value.sidecarThreshold)
+  result.value.rowIdentity = storage.setting("rowIdentity",
+    result.value.rowIdentity)
+  result.value.rowIdentityNamed = storage.hasKey("rowIdentity")
+  result.value.transpose = storage.setting("transpose",
+    result.value.transpose)
+  result.value.transposeEverySeconds = storage.setting(
+    "transposeEverySeconds", result.value.transposeEverySeconds)
+  result.value.backupCopies = backup.setting("copies",
+    result.value.backupCopies)
+  result.value.backupEverySeconds = backup.setting("everySeconds",
+    result.value.backupEverySeconds)
   # A preset name that does not exist must fail HERE, not at the first
   # open: the file is where the mistake is. Same for a transpose mode --
   # a misspelling that silently left the copy switched off would look
   # exactly like the feature not working.
   try:
-    discard geistConfigPreset(result.defaults.preset)
+    discard geistConfigPreset(result.value.preset)
   except ValueError as exc:
-    return (false, builtinDefaults(), path & ": " & exc.msg)
-  if result.defaults.transpose notin ["", "none", "onSave", "interval",
+    return Answer[GeistDefaults](ok: false, value: builtinDefaults(), err: path & ": " & exc.msg)
+  if result.value.transpose notin ["", "none", "onSave", "interval",
       "manual"]:
-    return (false, builtinDefaults(), path &
+    return Answer[GeistDefaults](ok: false, value: builtinDefaults(), err: path &
       ": [storage] transpose must be none, onSave, interval or manual, got '" &
-      result.defaults.transpose & "'")
-  result.defaults.loadedFrom = if fileExists(path): path else: ""
+      result.value.transpose & "'")
+  result.value.loadedFrom = if fileExists(path): path else: ""
   result.ok = true
 
 proc applyDefaults*(c: GeistConfig, d: GeistDefaults): GeistConfig {.
@@ -272,12 +273,12 @@ proc initGeistDefaults*(path: string = libraryConfigName): tuple[ok: bool,
   ## path: configs/default.toml, read and adopted in one step. A missing file is
   ## success -- the built-in defaults ARE the answer in that case.
   var
-    got: tuple[ok: bool, defaults: GeistDefaults, err: string] =
-      (false, default(GeistDefaults), "")
+    got: Answer[GeistDefaults] =
+      default(Answer[GeistDefaults])
   got = loadGeistDefaults(path)
   if not got.ok:
     return (false, got.err)
-  useGeistDefaults(got.defaults)
+  useGeistDefaults(got.value)
   result = (true, "")
 
 proc defaultGeistConfig*(): GeistConfig {.role: configurator,
@@ -287,8 +288,8 @@ proc defaultGeistConfig*(): GeistConfig {.role: configurator,
   result = applyDefaults(geistConfigPreset(geistDefaults().preset),
     geistDefaults())
 
-proc loadUserConfig*(path: string = userConfigName): tuple[ok: bool,
-    user: UserConfig, err: string] {.role: configurator,
+proc loadUserConfig*(path: string = userConfigName): Answer[UserConfig] {.
+    role: configurator,
     tag: "cli|config|parsing|read".} =
   ## path: `userconfig.toml`. Only its `[database]` table is read here.
   ##
@@ -297,21 +298,21 @@ proc loadUserConfig*(path: string = userConfigName): tuple[ok: bool,
   ##   preset = "secure-app"
   ##   passwordFile = "secrets/db.pw"
   var
-    doc: tuple[ok: bool, node: JsonNode, err: string] =
-      (false, default(JsonNode), "")
+    doc: Answer[JsonNode] =
+      default(Answer[JsonNode])
     db: JsonNode = default(JsonNode)
     complaint: string = ""
   doc = tomlOf(path)
   if not doc.ok:
-    return (false, UserConfig(), doc.err)
-  db = doc.node.section("database")
+    return refuse[UserConfig](doc.err)
+  db = doc.value.section("database")
   complaint = checkKeys(db, ["path", "preset", "passwordFile"], "[database]")
   if complaint.len > 0:
-    return (false, UserConfig(), complaint)
-  result.user.path = db.setting("path", "")
-  result.user.preset = db.setting("preset", "")
-  result.user.passwordFile = db.setting("passwordFile", "")
-  result.user.loadedFrom = if fileExists(path): path else: ""
+    return refuse[UserConfig](complaint)
+  result.value.path = db.setting("path", "")
+  result.value.preset = db.setting("preset", "")
+  result.value.passwordFile = db.setting("passwordFile", "")
+  result.value.loadedFrom = if fileExists(path): path else: ""
   result.ok = true
 
 proc firstExisting*(candidates: openArray[string]): string {.role: parser,
@@ -344,12 +345,12 @@ proc userConfigCandidates*(explicit: string = "",
   ## inside the folder -- which is the one a backup of that folder
   ## contains.
   var
-    home: tuple[ok: bool, home: GeistHome, err: string] =
-      (false, default(GeistHome), "")
+    home: Answer[GeistHome] =
+      default(Answer[GeistHome])
   if explicit.len > 0:
     return @[explicit]
   result = @[userConfigName]
   home = openHome("", role)
   if home.ok:
-    result.add home.home.configPath(userConfigName)
+    result.add home.value.configPath(userConfigName)
   result.add getConfigDir() / "geist" / userConfigName

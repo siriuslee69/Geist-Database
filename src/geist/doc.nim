@@ -285,16 +285,16 @@ proc formatOf*(path: string): DocFormat {.role: parser, inline,
   ## exists because something else already speaks it.
   result = if path.toLowerAscii().endsWith(".json"): dfJson else: dfToml
 
-proc parseDoc*(text: string, f: DocFormat): tuple[ok: bool, node: JsonNode,
-    err: string] {.role: parser, tag: "config|parsing|read".} =
+proc parseDoc*(text: string, f: DocFormat): Answer[JsonNode] {.
+    role: parser, tag: "config|parsing|read".} =
   ## text/f: the file contents as a node, or the reason they are not one.
   try:
     if f == dfJson:
-      result = (true, parseJson(text), "")
+      result = answer(parseJson(text))
     else:
-      result = (true, parseTomlNode(text), "")
+      result = answer(parseTomlNode(text))
   except CatchableError as exc:
-    result = (false, newJObject(), exc.msg)
+    result = Answer[JsonNode](ok: false, value: newJObject(), err: exc.msg)
 
 ## ---------------------------- converting ----------------------------
 ##
@@ -368,26 +368,26 @@ proc renderDoc*(n: JsonNode, f: DocFormat,
   else:
     result = renderDocToml(n, style)
 
-proc convertDoc*(text: string, source, target: DocFormat): tuple[ok: bool,
-    text: string, err: string] {.role: orchestrator,
+proc convertDoc*(text: string, source, target: DocFormat): Answer[string] {.
+    role: orchestrator,
     tag: "appApi|config|parsing".} =
   ## text: a whole document; source/target: what it is and what it should
   ## become. Returns the new text, or why it cannot be written in that
   ## format -- never a lossy version of it.
   var
-    parsed: tuple[ok: bool, node: JsonNode, err: string] = parseDoc(text,
+    parsed: Answer[JsonNode] = parseDoc(text,
       source)
     problem: string = ""
   if not parsed.ok:
-    return (false, "", "not valid " & formatName(source) & ": " & parsed.err)
-  if target == dfToml and parsed.node.kind != JObject:
-    return (false, "", "a TOML document is a table, and this " &
+    return refuse[string]("not valid " & formatName(source) & ": " & parsed.err)
+  if target == dfToml and parsed.value.kind != JObject:
+    return refuse[string]("a TOML document is a table, and this " &
       formatName(source) & " document is a list or a single value")
   if target == dfToml:
-    problem = tomlProblem(parsed.node, "")
+    problem = tomlProblem(parsed.value, "")
   if problem.len > 0:
-    return (false, "", problem)
-  result = (true, renderDoc(parsed.node, target), "")
+    return refuse[string](problem)
+  result = answer(renderDoc(parsed.value, target))
 
 proc convertFile*(source, target: string): tuple[ok: bool, err: string] {.
     role: orchestrator, tag: "appApi|config|storageIo".} =
@@ -396,7 +396,7 @@ proc convertFile*(source, target: string): tuple[ok: bool, err: string] {.
   ## temporary file and a rename, so a failure never leaves half a file.
   var
     text: string = ""
-    converted: tuple[ok: bool, text: string, err: string] = (false, "", "")
+    converted: Answer[string] = default(Answer[string])
   try:
     if getFileSize(source) > maxDocBytes:
       return (false, source & " is larger than " & $maxDocBytes & " bytes")
@@ -407,7 +407,7 @@ proc convertFile*(source, target: string): tuple[ok: bool, err: string] {.
   if not converted.ok:
     return (false, source & ": " & converted.err)
   try:
-    writeFile(target & ".new", converted.text)
+    writeFile(target & ".new", converted.value)
     moveFile(target & ".new", target)
   except CatchableError as exc:
     return (false, "cannot write " & target & ": " & exc.msg)
@@ -426,14 +426,14 @@ proc fromDocText*[T](text: string, f: DocFormat, fallback: T): tuple[
   ## The same rules as `readDoc`, without a file: what the text does not
   ## mention keeps its default, and what it gets wrong is reported.
   var
-    parsed: tuple[ok: bool, node: JsonNode, err: string] = parseDoc(text, f)
+    parsed: Answer[JsonNode] = parseDoc(text, f)
   result.value = fallback
   result.report.ok = parsed.ok
   result.report.err = parsed.err
   if not parsed.ok:
     return
-  fromNode(parsed.node, result.value, "", result.report)
-  collectUnknown(parsed.node, toNode(fallback), "", result.report)
+  fromNode(parsed.value, result.value, "", result.report)
+  collectUnknown(parsed.value, toNode(fallback), "", result.report)
 
 proc sectionKeys*(n: JsonNode, path: string): seq[string] {.role: parser,
     tag: "config|parsing|read".} =
@@ -503,8 +503,8 @@ proc readDoc*[T](path: string, fallback: T): tuple[value: T,
   ## it already knows the answer to.
   var
     text: string = ""
-    parsed: tuple[ok: bool, node: JsonNode, err: string] =
-      (false, default(JsonNode), "")
+    parsed: Answer[JsonNode] =
+      default(Answer[JsonNode])
   result.value = fallback
   result.node = newJObject()
   result.report.ok = true
@@ -526,9 +526,9 @@ proc readDoc*[T](path: string, fallback: T): tuple[value: T,
     result.report.ok = false
     result.report.err = parsed.err
     return
-  result.node = parsed.node
-  fromNode(parsed.node, result.value, "", result.report)
-  collectUnknown(parsed.node, toNode(fallback), "", result.report)
+  result.node = parsed.value
+  fromNode(parsed.value, result.value, "", result.report)
+  collectUnknown(parsed.value, toNode(fallback), "", result.report)
 
 proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
     keep: JsonNode = nil): tuple[ok: bool, err: string] {.role: dataWriter,

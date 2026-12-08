@@ -21,6 +21,7 @@ import runePragmas
 import ../../geist/args
 import ../../geist/storage
 import ../../geist
+import protocols/containers/answer
 
 type
   Options* {.role: truthState, tag: "cli|parsing|types".} = object of RootObj
@@ -280,8 +281,8 @@ proc withUserConfig*(o: Options): Options {.role: configurator,
   ## see on their own command line.
   var
     where: string = ""
-    loaded: tuple[ok: bool, user: UserConfig, err: string] =
-      (false, default(UserConfig), "")
+    loaded: Answer[UserConfig] =
+      default(Answer[UserConfig])
   result = o
   where = firstExisting(userConfigCandidates(o.config))
   if where.len == 0:
@@ -295,11 +296,11 @@ proc withUserConfig*(o: Options): Options {.role: configurator,
   # app` and `--limit 20` are things a person writes on purpose, and the
   # value alone cannot distinguish them from an option nobody passed.
   if "path" notin result.given:
-    result.path = loaded.user.path
-  if "preset" notin result.given and loaded.user.preset.len > 0:
-    result.preset = loaded.user.preset
+    result.path = loaded.value.path
+  if "preset" notin result.given and loaded.value.preset.len > 0:
+    result.preset = loaded.value.preset
   if "password-file" notin result.given:
-    result.passwordFile = loaded.user.passwordFile
+    result.passwordFile = loaded.value.passwordFile
 
 proc storePaths*(o: Options): tuple[dir, name: string] {.role: parser,
     tag: "cli|parsing|storageIo".} =

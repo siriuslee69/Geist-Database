@@ -33,7 +33,7 @@ letters.mode = bmQueue
 letters.maxPerWriter = 2
 
 removeDir(dir)
-S = openShelf(dir, [chat, letters]).shelf
+S = openShelf(dir, [chat, letters]).value
 
 discard S.createBox("chat", "c0ffee", "alice")
 discard S.setBoxPeople("chat", "c0ffee", "alice", ["bob"], [])

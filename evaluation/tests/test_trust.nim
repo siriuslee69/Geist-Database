@@ -27,16 +27,17 @@ import geist/folder
 import geist/textfile
 import geist/crypto/hashwidths
 import tyr/signatures
+import protocols/containers/answer
 
 var
   gFakeBytes: ByteSeq = @[]
     ## What the fake provider answers with. A global, so the closure stays gcsafe.
 
 proc fakeProvider(s: SidecarStore, hash: ByteSeq, note: SidecarNote,
-    trust: NoteTrust): tuple[ok: bool, data: ByteSeq, err: string] {.
+    trust: NoteTrust): Answer[ByteSeq] {.
     gcsafe.} =
   {.cast(gcsafe).}:
-    result = (true, gFakeBytes, "")
+    result = answer(gFakeBytes)
 
 proc fullHash(c: char): ByteSeq {.role: helper.} =
   ## c: one byte repeated to the full digest width, a stand-in for a payload's hash.
@@ -75,7 +76,7 @@ proc parsed(text: string): SidecarNote {.role: helper.} =
   var
     got = parseNote(text)
   doAssert got.ok, got.err
-  result = got.note
+  result = got.value
 
 suite "the trusted keys file":
   # {.testKind: tkUnit.}
@@ -84,9 +85,9 @@ suite "the trusted keys file":
       kp = keypair(dilithium65)
       got = parseTrustFile("# who we trust\n\n" & keyLine("phone", kp) & "\n")
     check got.ok
-    check got.table.keys.len == 1
-    check got.table.keys[0].signer == "phone"
-    check got.table.keys[0].publicKey == kp.public
+    check got.value.keys.len == 1
+    check got.value.keys[0].signer == "phone"
+    check got.value.keys[0].publicKey == kp.public
 
   # {.testKind: tkEdgeCase.}
   test "a line that is not understood is refused, and the error says which":
@@ -101,7 +102,7 @@ suite "how far a note is trusted":
   test "a note signed by a trusted key is signed; the same note with a changed field is bad":
     var
       kp = keypair(dilithium65)
-      table = parseTrustFile(keyLine("phone", kp) & "\n").table
+      table = parseTrustFile(keyLine("phone", kp) & "\n").value
       text = signedNote(fullHash('a'), "phone", kp, "nas")
       note = parsed(text)
     check trustOf(note, table) == ntSigned
@@ -113,7 +114,7 @@ suite "how far a note is trusted":
     var
       kp = keypair(dilithium65)
       other = keypair(dilithium65)
-      table = parseTrustFile(keyLine("phone", kp) & "\n").table
+      table = parseTrustFile(keyLine("phone", kp) & "\n").value
       unsigned = parsed(renderNote(noteFields(fullHash('h'), @[(key: "signer",
         value: "phone")]), ""))
       stranger = parsed(signedNote(fullHash('h'), "eris", other, "nas"))
@@ -124,8 +125,8 @@ suite "how far a note is trusted":
   test "a trusted signer with a missing or unknown part is bad, not unsigned":
     var
       kp = keypair(dilithium65)
-      twoKeys = parseTrustFile(keyLine("phone", kp) & "\nphone ed25519 00\n").table
-      oneKey = parseTrustFile(keyLine("phone", kp) & "\n").table
+      twoKeys = parseTrustFile(keyLine("phone", kp) & "\nphone ed25519 00\n").value
+      oneKey = parseTrustFile(keyLine("phone", kp) & "\n").value
       text = signedNote(fullHash('h'), "phone", kp, "nas")
       note = parsed(text)
     check trustOf(note, oneKey) == ntSigned
@@ -142,15 +143,15 @@ suite "a payload with a note beside it":
       store = freshStore("geist_t_trust_trusted")
       payload = bytesOf("held by a trusted holder")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(payload)
-    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").table
+    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").value
     check store.leaveNote(rf.hash, signedNote(rf.hash, "phone", kp, "nas")).ok
     gFakeBytes = payload
     gSidecarProvider = fakeProvider
     got = store.getSidecar(rf)
     check got.ok
-    check got.data == payload
+    check got.value == payload
     gSidecarProvider = nil
 
   # {.testKind: tkEdgeCase.}
@@ -159,7 +160,7 @@ suite "a payload with a note beside it":
       store = freshStore("geist_t_trust_unsigned")
       payload = bytesOf("fetched by hash alone")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
       before: uint32 = gUnsafeReads
     rf = store.putSidecar(payload)
     check store.leaveNote(rf.hash, renderNote(noteFields(rf.hash, @[(key: "signer",
@@ -173,7 +174,7 @@ suite "a payload with a note beside it":
     store.trustUnsigned = true
     got = store.getSidecar(rf)
     check got.ok
-    check got.data == payload
+    check got.value == payload
     check gUnsafeReads == before + 1'u32
     gSidecarProvider = nil
 
@@ -184,10 +185,10 @@ suite "a payload with a note beside it":
       store = freshStore("geist_t_trust_bad")
       payload = bytesOf("the note lies about its holder")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
       text: string = ""
     rf = store.putSidecar(payload)
-    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").table
+    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").value
     store.trustUnsigned = true
     var
       signed = noteFields(rf.hash, @[(key: "signer", value: "phone"),
@@ -209,9 +210,9 @@ suite "a payload with a note beside it":
       kp = keypair(dilithium65)
       store = freshStore("geist_t_trust_noprovider")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(bytesOf("held elsewhere"))
-    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").table
+    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").value
     check store.leaveNote(rf.hash, signedNote(rf.hash, "phone", kp, "nas")).ok
     gSidecarProvider = nil
     got = store.getSidecar(rf)
@@ -225,9 +226,9 @@ suite "a payload with a note beside it":
       kp = keypair(dilithium65)
       store = freshStore("geist_t_trust_broken")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(bytesOf("notes cannot be checked"))
-    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").table
+    store.trust = parseTrustFile(keyLine("phone", kp) & "\n").value
     store.trustErr = "trusted keys, line 3: unknown algorithm 'rsa4096'"
     check store.leaveNote(rf.hash, signedNote(rf.hash, "phone", kp, "nas")).ok
     gFakeBytes = bytesOf("notes cannot be checked")
@@ -245,12 +246,12 @@ suite "versions and metadata of a folder":
     removeDir(dir)
     check setFolderVersion(dir, "nebel", 1).ok
     check setFolderMeta(dir, "made-by", "nebel").ok
-    check folderVersionOf(dir, "nebel").version == 1
-    check folderVersionOf(dir, "other").version == 0
+    check folderVersionOf(dir, "nebel").value == 1
+    check folderVersionOf(dir, "other").value == 0
     check folderMetaOf(dir, "made-by").found
     check folderMetaOf(dir, "made-by").value == "nebel"
     check setFolderVersion(dir, "nebel", 2).ok
-    check folderVersionOf(dir, "nebel").version == 2
+    check folderVersionOf(dir, "nebel").value == 2
     check checkFolder(dir, false).ok
 
   # {.testKind: tkEdgeCase.}

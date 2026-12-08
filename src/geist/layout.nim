@@ -54,6 +54,7 @@
 import std/[os, strutils]
 
 import runePragmas
+import protocols/containers/answer
 
 const
   geistHomeEnv* = "GEIST_HOME"
@@ -116,7 +117,7 @@ proc defaultHomeFor*(r: NodeRole): string {.role: configurator,
         getHomeDir() / ".local" / "share") / defaultHomeName
 
 proc openHome*(base: string = "",
-    r: NodeRole = nrClient): tuple[ok: bool, home: GeistHome, err: string] {.
+    r: NodeRole = nrClient): Answer[GeistHome] {.
     role: configurator, tag: "config|storageIo".} =
   ## base: an explicit root, or nothing to use $GEIST_HOME or the default.
   ## r: client or server.
@@ -126,20 +127,19 @@ proc openHome*(base: string = "",
   ## directory tree would be a surprising `--help`.
   var
     t: string = base
-  result.home.role = r
+  result.value.role = r
   if t.len == 0:
     t = getEnv(geistHomeEnv, "")
   else:
-    result.home.explicit = true
+    result.value.explicit = true
   if t.len > 0:
-    result.home.explicit = true
+    result.value.explicit = true
   if t.len == 0:
     t = defaultHomeFor(r)
   if t.len == 0:
-    return (false, result.home,
-      "no Geist folder: this platform has no default, so one must be " &
+    return Answer[GeistHome](ok: false, value: result.value, err: "no Geist folder: this platform has no default, so one must be " &
       "given -- pass it, or set " & geistHomeEnv)
-  result.home.base = t.absolutePath()
+  result.value.base = t.absolutePath()
   result.ok = true
 
 proc configDir*(h: GeistHome): string {.role: helper, inline,

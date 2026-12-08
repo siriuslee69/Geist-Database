@@ -18,6 +18,7 @@ import ./store
 import ./backup
 import ./keys
 import ./sessioncore
+import protocols/containers/answer
 
 ## ------------------------- sidecar reclamation ----------------------
 ##
@@ -83,8 +84,8 @@ proc allExist(A: openArray[string]): bool {.role: parser, inline,
       return false
   result = true
 
-proc refsInSlot(s: Session, slot: int, src: openArray[string]): tuple[
-    ok: bool, refs: seq[string], err: string] {.role: parser,
+proc refsInSlot(s: Session, slot: int, src: openArray[string]): Answer[seq[string]] {.
+    role: parser,
     tag: "backup|db|read|sidecar".} =
   ## s/slot/src: the sidecar references held by one backup slot.
   ##
@@ -109,14 +110,14 @@ proc refsInSlot(s: Session, slot: int, src: openArray[string]): tuple[
     discard commitManifest(scratch, 1'u64)
     other = openSessionWithSchema(scratch, s.baseName, Schema(), s.config,
       s.password, readOnly = true)
-    result = (true, other.sidecarRefs(), "")
+    result = answer(other.sidecarRefs())
     other.close()
   except CatchableError as exc:
-    result = (false, @[], "cannot read backup slot " & $slot & ": " & exc.msg)
+    result = refuse[seq[string]]("cannot read backup slot " & $slot & ": " & exc.msg)
   removeDir(scratch)
 
-proc backupSidecarRefs(s: Session): tuple[ok: bool, refs: seq[string],
-    err: string] {.role: parser,
+proc backupSidecarRefs(s: Session): Answer[seq[string]] {.
+    role: parser,
     tag: "backup|db|read|sidecar".} =
   ## s: session whose BACKUP slots are scanned the same way.
   ##
@@ -128,7 +129,7 @@ proc backupSidecarRefs(s: Session): tuple[ok: bool, refs: seq[string],
     slot: int = 1
     live: seq[string] = @[]
     src: seq[string] = @[]
-    one: tuple[ok: bool, refs: seq[string], err: string] = (false, @[], "")
+    one: Answer[seq[string]] = default(Answer[seq[string]])
   live = s.backupStems()
   while slot <= int(high(uint8)):
     src = restorePaths(live, slot)
@@ -137,8 +138,8 @@ proc backupSidecarRefs(s: Session): tuple[ok: bool, refs: seq[string],
       break
     one = s.refsInSlot(slot, src)
     if not one.ok:
-      return (false, @[], one.err)
-    result.refs.add one.refs
+      return refuse[seq[string]](one.err)
+    result.value.add one.value
     slot = slot + 1
   result.ok = true
 
@@ -180,8 +181,8 @@ proc sweepSidecar*(S: var Session): tuple[ok: bool, removed: int,
   ## Returns how much went, so a caller can report it rather than guess.
   var
     reachable: seq[string] = @[]
-    fromBackups: tuple[ok: bool, refs: seq[string], err: string] =
-      (false, @[], "")
+    fromBackups: Answer[seq[string]] =
+      default(Answer[seq[string]])
     swept: tuple[removed: int, bytes: uint64] = (0, 0'u64)
   if S.readOnly:
     return (false, 0, 0'u64, S.writeRefusal())
@@ -199,7 +200,7 @@ proc sweepSidecar*(S: var Session): tuple[ok: bool, removed: int,
     # Refusing is the only safe answer: a slot that cannot be read might
     # be the one referencing the payload about to be deleted.
     return (false, 0, 0'u64, fromBackups.err)
-  reachable.add fromBackups.refs
+  reachable.add fromBackups.value
   for root in S.sidecarStore.roots:
     swept = sweepRoot(root, reachable)
     result.removed = result.removed + swept.removed

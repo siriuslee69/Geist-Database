@@ -14,6 +14,7 @@ import std/[unittest, os, strutils]
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 suite "the most specific grant decides":
 
@@ -80,7 +81,7 @@ suite "the table's folder":
   # {.testKind: tkUnit, covers: "grantsDir".}
   test "the grant table lives in db/grants":
     var
-      h = openHome(getTempDir() / "nebel_permission_dir", nrClient).home
+      h = openHome(getTempDir() / "nebel_permission_dir", nrClient).value
     check grantsDir(h) == h.dbDir() / "grants"
     check not grantsDir(h).lastPathPart.contains(".")
 
@@ -112,13 +113,12 @@ suite "the text table":
   test "the table written as text reads back to the same grants":
     var
       T: GrantTable = GrantTable()
-      back: tuple[ok: bool, table: GrantTable, err: string] = (false,
-        GrantTable(), "")
+      back: Answer[GrantTable] = default(Answer[GrantTable])
     discard T.grant("phone", "fjord/mail/alice", {prRead, prWrite})
     discard T.grant("nas", "fjord", {prRead})
     back = decodeGrants(encodeGrants(T))
     check back.ok
-    check back.table.grants == T.grants
+    check back.value.grants == T.grants
     check encodeGrants(T).contains("phone\tfjord/mail/alice\tread,write")
 
   # {.testKind: tkEdgeCase, covers: "decodeGrants".}

@@ -23,10 +23,10 @@ suite "library defaults":
       dir = scratch("geist_t_cfg1")
       got = loadGeistDefaults(dir / "config.toml")
     check got.ok
-    check got.defaults.preset == "app"
-    check got.defaults.sidecarThreshold == defaultSidecarThreshold
-    check got.defaults.rowIdentity
-    check got.defaults.loadedFrom == ""
+    check got.value.preset == "app"
+    check got.value.sidecarThreshold == defaultSidecarThreshold
+    check got.value.rowIdentity
+    check got.value.loadedFrom == ""
 
   # {.testKind: tkUnit.}
   test "the file replaces exactly what it names":
@@ -44,13 +44,13 @@ copies = 3
 """)
     var got = loadGeistDefaults(path)
     check got.ok
-    check got.defaults.preset == "secure-app"
-    check got.defaults.sidecarThreshold == 4096'u32
-    check not got.defaults.rowIdentity
-    check got.defaults.backupCopies == 3'u8
+    check got.value.preset == "secure-app"
+    check got.value.sidecarThreshold == 4096'u32
+    check not got.value.rowIdentity
+    check got.value.backupCopies == 3'u8
     # Untouched by the file, so still the built-in value.
-    check got.defaults.backupEverySeconds == 0'u32
-    check got.defaults.loadedFrom == path
+    check got.value.backupEverySeconds == 0'u32
+    check got.value.loadedFrom == path
 
   # {.testKind: tkEdgeCase.}
   test "a misspelled setting is refused, not ignored":
@@ -125,14 +125,14 @@ copies = 3
     writeFile(path, "[runtime.storage]\nrowIdentity = true\n")
     var got = loadGeistDefaults(path)
     check got.ok
-    check got.defaults.rowIdentityNamed
-    check applyDefaults(iotConfig(), got.defaults).rowIdentity
+    check got.value.rowIdentityNamed
+    check applyDefaults(iotConfig(), got.value).rowIdentity
     # And naming it false is honoured rather than read as "absent".
     writeFile(path, "[runtime.storage]\nrowIdentity = false\n")
     got = loadGeistDefaults(path)
     check got.ok
-    check got.defaults.rowIdentityNamed
-    check not applyDefaults(appConfig(), got.defaults).rowIdentity
+    check got.value.rowIdentityNamed
+    check not applyDefaults(appConfig(), got.value).rowIdentity
 
 suite "build presets at run time":
   # {.testKind: tkUnit, covers: "runtimeOf".}
@@ -148,12 +148,12 @@ suite "build presets at run time":
       "preset = \"iot\"\n")
     var got = runtimeOf(base, @[over])
     check got.ok
-    check got.node["storage"]["preset"].getStr() == "iot"
-    check got.node["storage"]["sidecarThreshold"].getInt() == 1024
-    check got.node["backup"]["copies"].getInt() == 2
+    check got.value["storage"]["preset"].getStr() == "iot"
+    check got.value["storage"]["sidecarThreshold"].getInt() == 1024
+    check got.value["backup"]["copies"].getInt() == 2
     # Build tables never leak into what the program reads.
-    check not got.node.hasKey("project")
-    check not got.node.hasKey("nim")
+    check not got.value.hasKey("project")
+    check not got.value.hasKey("nim")
 
   # {.testKind: tkEdgeCase, covers: "runtimeOf".}
   test "a preset file that will not parse stops the load":
@@ -181,7 +181,7 @@ suite "build presets at run time":
         storage = loadGeistDefaults(dir / "default.toml")
         layered = runtimeOf(dir / "default.toml", @[f])
       check storage.ok
-      check storage.defaults.loadedFrom.len > 0
+      check storage.value.loadedFrom.len > 0
       check layered.ok
       n = n + 1
     check n >= 1

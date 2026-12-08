@@ -31,6 +31,7 @@ import ./keyring
 import ./crypto/batch
 import ./crypto/column
 import ./crypto/hashing
+import protocols/containers/answer
 
 type
   IntegrityReport* {.role: truthState.} = object
@@ -82,8 +83,8 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
   ## R: report extended. dir/name: one store's folder and stem.
   var
     g: Generation = generationPaths(dir, name, liveGeneration(dir))
-    led: tuple[ok: bool, ledgers: seq[Ledger], err: string] = (false, @[], "")
-    idx: tuple[ok: bool, f: GeistFile, err: string] = (false, default(GeistFile), "")
+    led: Answer[seq[Ledger]] = default(Answer[seq[Ledger]])
+    idx: Answer[GeistFile] = default(Answer[GeistFile])
     roles: array[3, (ClusterRole, string)] = [(crEntry, "entries"), (crMeta, "meta"), (crJournal, "journal")]
     i: int = 0
   if not fileExists(g.ledgerPath):
@@ -98,12 +99,12 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
   if not led.ok or not idx.ok:
     R.problems.add label & ": " & (if led.ok: idx.err else: led.err)
     return
-  if idx.f.header.generation != g.number:
-    R.problems.add label & ": file header names generation " & $idx.f.header.generation &
+  if idx.value.header.generation != g.number:
+    R.problems.add label & ": file header names generation " & $idx.value.header.generation &
       ", the manifest " & $g.number
-  while i < min(roles.len, led.ledgers.len):
+  while i < min(roles.len, led.value.len):
     try:
-      checkCluster(R, g.dataPath, idx.f, roles[i][0], led.ledgers[i], label & " " & roles[i][1])
+      checkCluster(R, g.dataPath, idx.value, roles[i][0], led.value[i], label & " " & roles[i][1])
     except ValueError, IOError, IndexDefect:
       R.problems.add label & " " & roles[i][1] & ": unreadable: " & getCurrentExceptionMsg()
     i = i + 1

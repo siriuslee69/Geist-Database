@@ -42,6 +42,7 @@ import ./layout
 import ./rowid
 import ./store
 import ./row
+import protocols/containers/answer
 
 export access
 
@@ -188,8 +189,8 @@ proc encodeGrants*(T: GrantTable): string {.role: helper.} =
       rightsText(g.rights)
   result = lines.join("\n")
 
-proc decodeGrants*(text: string): tuple[ok: bool, table: GrantTable,
-    err: string] {.role: sanitizer.} =
+proc decodeGrants*(text: string): Answer[GrantTable] {.
+    role: sanitizer.} =
   ## text: a table written by encodeGrants. A line that is not three fields, or
   ## whose names or rights do not parse, refuses the whole table: a half-read
   ## table would grant less than the operator wrote.
@@ -203,15 +204,15 @@ proc decodeGrants*(text: string): tuple[ok: bool, table: GrantTable,
       continue
     parts = line.split(grantSeparator)
     if parts.len != 3:
-      return (false, GrantTable(), "line " & $lineNo & " has " &
+      return refuse[GrantTable]("line " & $lineNo & " has " &
         $parts.len & " fields; a grant has 3")
     if not validName(parts[0]) or not validName(parts[1]):
-      return (false, GrantTable(), "line " & $lineNo & " has a bad name")
+      return refuse[GrantTable]("line " & $lineNo & " has a bad name")
     rights = parseRights(parts[2])
     if not rights.ok:
-      return (false, GrantTable(), "line " & $lineNo & " has bad rights '" &
+      return refuse[GrantTable]("line " & $lineNo & " has bad rights '" &
         parts[2] & "'")
-    result.table.grants.add GrantRow(subject: parts[0], prefix: parts[1],
+    result.value.grants.add GrantRow(subject: parts[0], prefix: parts[1],
       rights: rights.rights)
   result.ok = true
 
@@ -242,7 +243,7 @@ proc loadGrants*(dir: string): tuple[ok: bool, found: bool, table: GrantTable,
   var
     db: Session = default(Session)
     rows: seq[GrantsStoreRow] = @[]
-    got: tuple[ok: bool, table: GrantTable, err: string] = (false, GrantTable(), "")
+    got: Answer[GrantTable] = default(Answer[GrantTable])
   result.ok = true
   if not dirExists(dir):
     return
@@ -258,7 +259,7 @@ proc loadGrants*(dir: string): tuple[ok: bool, found: bool, table: GrantTable,
   if not got.ok:
     return (false, false, GrantTable(), "saved grants are damaged: " & got.err)
   result.found = true
-  result.table = got.table
+  result.table = got.value
 
 proc grantsDir*(h: GeistHome): string {.role: helper.} =
   ## h: the folder of the grant table, under db/.

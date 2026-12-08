@@ -29,8 +29,8 @@ suite "streaming":
       W.feedSidecar(A.toOpenArray(i, min(i + 7000, A.len) - 1))
       i = i + 7000
     var r = s.finishSidecar(W)
-    check r.ok and r.reference.hash == t.putSidecar(A).hash
-    check s.getSidecar(r.reference).data == A
+    check r.ok and r.value.hash == t.putSidecar(A).hash
+    check s.getSidecar(r.value).value == A
 
   # {.testKind: tkIntegration, covers: "readSidecar".}
   test "reading in pieces gives the same bytes and a clean verdict":

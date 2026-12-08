@@ -16,6 +16,7 @@ import std/[os, strutils, unittest]
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 type
   Note = object
@@ -70,8 +71,8 @@ suite "damaged data files":
     var
       path: string = liveDataPath(freshStore("geist_t_dmg_cut"), "main")
       A: seq[uint8] = bytesOf(path)
-      got: tuple[ok: bool, f: GeistFile, err: string] =
-        (false, default(GeistFile), "")
+      got: Answer[GeistFile] =
+        default(Answer[GeistFile])
     writeBytes(path, A[0 ..< 40])
     got = readIndex(path)
     check not got.ok
@@ -82,8 +83,8 @@ suite "damaged data files":
     var
       path: string = liveDataPath(freshStore("geist_t_dmg_count"), "main")
       A: seq[uint8] = bytesOf(path)
-      got: tuple[ok: bool, f: GeistFile, err: string] =
-        (false, default(GeistFile), "")
+      got: Answer[GeistFile] =
+        default(Answer[GeistFile])
     A.putU32(10, 0xFFFF_FFFF'u32)
     writeBytes(path, A)
     got = readIndex(path)
@@ -95,12 +96,12 @@ suite "damaged data files":
     var
       path: string = liveDataPath(freshStore("geist_t_dmg_kind"), "main")
       A: seq[uint8] = bytesOf(path)
-      idx: tuple[ok: bool, f: GeistFile, err: string] = readIndex(path)
+      idx: Answer[GeistFile] = readIndex(path)
       at: int = 0
-      got: tuple[ok: bool, h: SeekHandle, err: string] =
-        (false, default(SeekHandle), "")
+      got: Answer[SeekHandle] =
+        default(Answer[SeekHandle])
     check idx.ok
-    at = firstSlotAt(A, int(idx.f.index[idx.f.findIndex(crEntry)].at))
+    at = firstSlotAt(A, int(idx.value.index[idx.value.findIndex(crEntry)].at))
     A[at + 2] = 200'u8
     writeBytes(path, A)
     got = openSeek(path)
@@ -113,8 +114,8 @@ suite "damaged data files":
       root: string = freshStore("geist_t_dmg_open")
       path: string = liveDataPath(root, "main")
       A: seq[uint8] = bytesOf(path)
-      idx: tuple[ok: bool, f: GeistFile, err: string] = readIndex(path)
-      at: int = firstSlotAt(A, int(idx.f.index[idx.f.findIndex(crEntry)].at))
+      idx: Answer[GeistFile] = readIndex(path)
+      at: int = firstSlotAt(A, int(idx.value.index[idx.value.findIndex(crEntry)].at))
       db: Session = default(Session)
     A[at + 2] = 200'u8
     writeBytes(path, A)

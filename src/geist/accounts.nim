@@ -37,6 +37,7 @@ import ./boxtypes
 import ./boxlog
 import ./boxshelf
 import ./box
+import protocols/containers/answer
 
 const
   accountMaxDevices* = 8
@@ -156,27 +157,27 @@ proc reloadAccounts*(A: Accounts): string {.role: truthBuilder,
   except CatchableError as e:
     result = e.msg
 
-proc openAccounts*(dir: string, atRest: BoxKey = nil): tuple[ok: bool,
-    accounts: Accounts, err: string] {.role: orchestrator,
+proc openAccounts*(dir: string, atRest: BoxKey = nil): Answer[Accounts] {.
+    role: orchestrator,
     tag: "accounts|appApi|storageIo".} =
   ## dir: the folder. atRest: seals the rows, nil for none. One program at a time.
   var
-    got: tuple[ok: bool, shelf: BoxShelf, err: string] = (false, nil, "")
+    got: Answer[BoxShelf] = default(Answer[BoxShelf])
     A: Accounts = nil
     why: string = ""
   try:
     got = openShelf(dir, [accountsRule()], atRest = atRest)
     if not got.ok:
-      return (false, nil, got.err)
-    A = Accounts(shelf: got.shelf, decoySecret: loadDecoySecret(dir))
-    if not got.shelf.boxOf(accountsKind, accountsId).found:
-      discard got.shelf.createBox(accountsKind, accountsId, "system")
+      return refuse[Accounts](got.err)
+    A = Accounts(shelf: got.value, decoySecret: loadDecoySecret(dir))
+    if not got.value.boxOf(accountsKind, accountsId).found:
+      discard got.value.createBox(accountsKind, accountsId, "system")
     why = A.reloadAccounts()
     if why.len > 0:
-      return (false, nil, why)
-    result = (true, A, "")
+      return refuse[Accounts](why)
+    result = answer(A)
   except CatchableError as e:
-    result = (false, nil, e.msg)
+    result = refuse[Accounts](e.msg)
 
 proc closeAccounts*(A: Accounts) {.role: actor, tag: "accounts|appApi|storageIo".} =
   ## A: the log closed, the lease given back.
@@ -224,27 +225,27 @@ proc accountSettings*(A: Accounts, name: string): tuple[found: bool, settings: B
     result = (true, A.byName[name].settings)
 
 proc createAccount*(A: Accounts, name: string, authHash, settings,
-    sealedMaster: openArray[uint8], keyId: string, nowMs: uint64): tuple[ok: bool,
-    id: string, err: string] {.role: actor, tag: "accounts|appApi|storageIo|write".} =
+    sealedMaster: openArray[uint8], keyId: string, nowMs: uint64): Answer[string] {.
+        role: actor, tag: "accounts|appApi|storageIo|write".} =
   ## A/name: the new account. authHash/settings/sealedMaster: see the top.
   ## keyId: its first device. nowMs: the clock.
   var
     R: AccountRow = AccountRow()
     done: tuple[ok: bool, err: string] = (false, "")
   if not validAccountName(name):
-    return (false, "", "a name is 1 to 64 of a-z, 0-9, - _ .")
+    return refuse[string]("a name is 1 to 64 of a-z, 0-9, - _ .")
   if authHash.len != fullDigestBytes or keyId.len == 0:
-    return (false, "", "an account needs a login hash and a device key")
+    return refuse[string]("an account needs a login hash and a device key")
   if A.byName.hasKey(name):
-    return (false, "", "that name is taken")
+    return refuse[string]("that name is taken")
   if A.nameOfKey.hasKey(keyId):
-    return (false, "", "this device key already belongs to an account")
+    return refuse[string]("this device key already belongs to an account")
   R = AccountRow(id: hexText(urandom(accountIdBytes)), name: name, authHash: @authHash,
     settings: @settings, sealedMaster: @sealedMaster, keys: @[keyId], createdMs: nowMs)
   done = A.saveRow(R, nowMs)
   if not done.ok:
-    return (false, "", done.err)
-  result = (true, R.id, "")
+    return refuse[string](done.err)
+  result = answer(R.id)
 
 proc checkAccountLogin*(A: Accounts, name: string, authHash: openArray[uint8]): AccountLogin {.
     role: parser, tag: "accounts|appApi|cryptoBoundary".} =

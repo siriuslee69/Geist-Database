@@ -38,6 +38,7 @@ import ./crypto/hashing
 import ./seek
 import ./dynamic
 import ./textfile
+import protocols/containers/answer
 
 const
   folderVersionName*: string = "geist.version"
@@ -144,10 +145,10 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
   ## that is not clearly valid is an error, and the error says what to do.
   var
     files: tuple[version, permissions: string] = folderFilesOf(dir)
-    version: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
-    perms: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
+    version: Answer[Table[string, string]] =
+      Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
+    perms: Answer[Table[string, string]] =
+      Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
     flag: tuple[ok: bool, allow: bool] = (false, false)
     format: int = 0
   result.policy = FolderPolicy(read: true, write: true, sidecars: true)
@@ -169,11 +170,11 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
   if not version.ok:
     result.err = folderVersionName & ": " & version.err
     return
-  if not version.pairs.hasKey("format"):
+  if not version.value.hasKey("format"):
     result.err = folderVersionName & " names no format"
     return
   try:
-    format = parseInt(version.pairs["format"])
+    format = parseInt(version.value["format"])
   except ValueError:
     result.err = folderVersionName & " names a format that is not a number"
     return
@@ -186,11 +187,11 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
     result.err = folderPermissionsName & ": " & perms.err
     return
   for key in ["read", "write", "sidecars"]:
-    if not perms.pairs.hasKey(key):
+    if not perms.value.hasKey(key):
       result.err = folderPermissionsName & " does not say whether " & key &
         " is allowed"
       return
-    flag = parseFlag(perms.pairs[key])
+    flag = parseFlag(perms.value[key])
     if not flag.ok:
       result.err = folderPermissionsName & ": " & key & " must be allow or deny"
       return
@@ -282,8 +283,8 @@ proc loadParams*(dir, name: string): ParamsLoad {.role: parser, tag: "storageIo|
   ## none, which is how a database made before parameters existed looks.
   var
     path: string = paramsPath(dir, name)
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
+    got: Answer[Table[string, string]] =
+      Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
   if not fileExists(path):
     result.ok = true
     return
@@ -293,15 +294,15 @@ proc loadParams*(dir, name: string): ParamsLoad {.role: parser, tag: "storageIo|
     result.err = name & paramsSuffix & ": " & got.err
     return
   try:
-    result.params.contentHash = parseEnum[HashKind](got.pairs["contentHash"])
-    result.params.contentHashBytes = uint8(parseInt(got.pairs["contentHashBytes"]))
-    result.params.treeHash = parseEnum[HashKind](got.pairs["treeHash"])
-    result.params.treeHashBytes = uint8(parseInt(got.pairs["treeHashBytes"]))
-    result.params.chainHash = parseEnum[HashKind](got.pairs["chainHash"])
-    result.params.cipher = parseEnum[CipherKind](got.pairs["cipher"])
-    result.params.batchRows = uint32(parseInt(got.pairs["batchRows"]))
-    result.params.autoCollapse = got.pairs["autoCollapse"] == "true"
-    result.params.rowIdentity = got.pairs["rowIdentity"] == "true"
+    result.params.contentHash = parseEnum[HashKind](got.value["contentHash"])
+    result.params.contentHashBytes = uint8(parseInt(got.value["contentHashBytes"]))
+    result.params.treeHash = parseEnum[HashKind](got.value["treeHash"])
+    result.params.treeHashBytes = uint8(parseInt(got.value["treeHashBytes"]))
+    result.params.chainHash = parseEnum[HashKind](got.value["chainHash"])
+    result.params.cipher = parseEnum[CipherKind](got.value["cipher"])
+    result.params.batchRows = uint32(parseInt(got.value["batchRows"]))
+    result.params.autoCollapse = got.value["autoCollapse"] == "true"
+    result.params.rowIdentity = got.value["rowIdentity"] == "true"
   except CatchableError as e:
     result.err = name & paramsSuffix & " does not hold a value this build knows: " &
       e.msg
@@ -347,24 +348,24 @@ proc inspectRows(path: string): JsonNode {.role: parser, tag: "storageIo|read".}
   ## path: a live data file. Its rows as JSON, one object per row, without the
   ## checks. A sealed file is named as sealed, because its rows need a password.
   var
-    opened: tuple[ok: bool, h: SeekHandle, err: string] = openSeek(path)
+    opened: Answer[SeekHandle] = openSeek(path)
   result = newJArray()
   if not opened.ok:
     result.add %("cannot open: " & opened.err)
     return
-  if looksSealed(opened.h):
+  if looksSealed(opened.value):
     result.add %"sealed: the rows need the password, which inspect does not take"
     return
   var
-    rows = opened.h.seekRange(0'u32, opened.h.rowCount)
+    rows = opened.value.seekRange(0'u32, opened.value.rowCount)
     i: int = 0
     fields: JsonNode = nil
     texts: seq[string] = @[]
   while i < rows.len:
-    texts = renderRow(opened.h.schema, rows[i].data)
+    texts = renderRow(opened.value.schema, rows[i].data)
     fields = newJObject()
-    for j in 0 ..< opened.h.schema.slots.len:
-      fields[nameOf(opened.h.schema, opened.h.schema.slots[j].nameId)] = %texts[j]
+    for j in 0 ..< opened.value.schema.slots.len:
+      fields[nameOf(opened.value.schema, opened.value.schema.slots[j].nameId)] = %texts[j]
     result.add %*{"row": i, "fields": fields}
     i = i + 1
 
@@ -464,16 +465,16 @@ proc setFolderVersion*(dir, name: string, version: int): tuple[ok: bool,
     return (false, "a version is not negative")
   result = putFolderEntry(dir, versionPrefix & name, $version)
 
-proc folderVersionOf*(dir, name: string): tuple[ok: bool, version: int,
-    err: string] {.role: parser, tag: "storageIo|read".} =
+proc folderVersionOf*(dir, name: string): Answer[int] {.
+    role: parser, tag: "storageIo|read".} =
   ## dir/name: the version of program `name` recorded in the folder; 0 when there is
   ## none, or when the folder holds no data yet. A folder that fails the check is an
   ## error: its files cannot be believed.
   var
     check: FolderCheck = checkFolder(dir, forWrite = false)
     files: tuple[version, permissions: string] = folderFilesOf(dir)
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
+    got: Answer[Table[string, string]] =
+      Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
   if check.fresh:
     result.ok = true
     return
@@ -484,9 +485,9 @@ proc folderVersionOf*(dir, name: string): tuple[ok: bool, version: int,
   if not got.ok:
     result.err = got.err
     return
-  if got.pairs.hasKey(versionPrefix & name):
+  if got.value.hasKey(versionPrefix & name):
     try:
-      result.version = parseInt(got.pairs[versionPrefix & name])
+      result.value = parseInt(got.value[versionPrefix & name])
     except ValueError:
       result.err = "the version of " & name & " is not a number"
       return
@@ -509,8 +510,8 @@ proc folderMetaOf*(dir, key: string): tuple[ok: bool, found: bool, value: string
   var
     check: FolderCheck = checkFolder(dir, forWrite = false)
     files: tuple[version, permissions: string] = folderFilesOf(dir)
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
+    got: Answer[Table[string, string]] =
+      Answer[Table[string, string]]Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
   if check.fresh:
     result.ok = true
     return
@@ -521,7 +522,7 @@ proc folderMetaOf*(dir, key: string): tuple[ok: bool, found: bool, value: string
   if not got.ok:
     result.err = got.err
     return
-  if got.pairs.hasKey(metaPrefix & key):
+  if got.value.hasKey(metaPrefix & key):
     result.found = true
-    result.value = got.pairs[metaPrefix & key]
+    result.value = got.value[metaPrefix & key]
   result.ok = true

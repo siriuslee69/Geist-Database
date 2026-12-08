@@ -39,6 +39,7 @@ import ./secret
 import ./lease
 import ./trust
 import ./toml_read
+import protocols/containers/answer
 
 export trust
 
@@ -306,25 +307,25 @@ proc boxRuleError*(R: BoxRule): string {.role: sanitizer, tag: "boxes|config".} 
   result = ""
 
 proc parseBoxRule*(name: string, n: JsonNode,
-    extraKeys: openArray[string] = []): tuple[ok: bool, rule: BoxRule, err: string] {.
+    extraKeys: openArray[string] = []): Answer[BoxRule] {.
     role: parser, tag: "boxes|config|parsing".} =
   ## name/n: one kind's table. extraKeys: keys the caller reads itself (how often
   ## to push, and such), so they are not reported as misspelled.
   var
     known: seq[string] = @boxRuleKeys & @extraKeys
     complaint: string = checkKeys(n, known, "[runtime.boxes." & name & "]")
-  result.rule = defaultBoxRule(name)
+  result.value = defaultBoxRule(name)
   if complaint.len > 0:
-    return (false, result.rule, complaint)
-  complaint = boxRuleWords(n, result.rule)
-  result.rule.blind = n.setting("blind", true)
-  result.rule.signed = n.setting("signed", false)
-  result.rule.keepMs = uint64(n.setting("keepDays", 0)) * 86_400_000'u64
-  result.rule.maxItemBytes = n.setting("maxItemBytes", result.rule.maxItemBytes)
-  result.rule.maxItems = n.setting("maxItems", result.rule.maxItems)
-  result.rule.maxPerWriter = n.setting("maxPerWriter", 0)
+    return Answer[BoxRule](ok: false, value: result.value, err: complaint)
+  complaint = boxRuleWords(n, result.value)
+  result.value.blind = n.setting("blind", true)
+  result.value.signed = n.setting("signed", false)
+  result.value.keepMs = uint64(n.setting("keepDays", 0)) * 86_400_000'u64
+  result.value.maxItemBytes = n.setting("maxItemBytes", result.value.maxItemBytes)
+  result.value.maxItems = n.setting("maxItems", result.value.maxItems)
+  result.value.maxPerWriter = n.setting("maxPerWriter", 0)
   if complaint.len == 0:
-    complaint = boxRuleError(result.rule)
+    complaint = boxRuleError(result.value)
   if complaint.len > 0:
-    return (false, result.rule, "[runtime.boxes." & name & "]: " & complaint)
-  result = (true, result.rule, "")
+    return Answer[BoxRule](ok: false, value: result.value, err: "[runtime.boxes." & name & "]: " & complaint)
+  result = answer(result.value)

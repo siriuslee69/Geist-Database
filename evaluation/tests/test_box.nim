@@ -45,7 +45,7 @@ proc fresh(name: string, limits = BoxLimits(), key: BoxKey = nil): BoxShelf =
   removeDir(dir)
   var got = openShelf(dir, rules(), limits, key)
   doAssert got.ok, got.err
-  result = got.shelf
+  result = got.value
 
 proc b(s: string): seq[uint8] =
   ## s: its bytes.
@@ -226,7 +226,7 @@ proc reopen(S: BoxShelf): BoxShelf =
   S.closeShelf()
   var got = openShelf(root, R, L, k)
   doAssert got.ok, got.err
-  result = got.shelf
+  result = got.value
 
 proc logOf(S: BoxShelf, kind, id: string): string =
   ## S/kind/id: the path of one log.
@@ -260,7 +260,7 @@ suite "the log":
     writeFile(path, whole[0 ..< whole.len - 5])
     var got = openShelf(root, kept)
     check got.ok
-    S = got.shelf
+    S = got.value
     var f = S.fetchBoxItems("chat", "c", "alice", 0, 10, T)
     check f.items.len == 1 and f.number == 1'u64
     check S.putBoxItem("chat", "c", "alice", "b", b("again"), 0, T).number == 2'u64
@@ -283,13 +283,13 @@ suite "the log":
     writeFile(path, whole)
     gBoxDamage = @[]
     var got = openShelf(root, kept)
-    S = got.shelf
+    S = got.value
     check S.fetchBoxItems("chat", "c", "alice", 0, 10, T).err == boxRefused
     check gBoxDamage.len == 1 and "damaged" in gBoxDamage[0]
     S.closeShelf()
     check repairBox(dir, "chat/c", nil).ok
     got = openShelf(root, kept)
-    S = got.shelf
+    S = got.value
     check S.fetchBoxItems("chat", "c", "alice", 0, 10, T).items.len == 1
     S.closeShelf()
 
@@ -333,7 +333,7 @@ suite "the log":
       dir = getTempDir() / "geist_box_test" / "lru"
       i = 0
     removeDir(dir)
-    var S = openShelf(dir, rules(), maxOpen = 2).shelf
+    var S = openShelf(dir, rules(), maxOpen = 2).value
     while i < 6:
       check S.createBox("chat", "c" & $i, "a").ok
       check S.putBoxItem("chat", "c" & $i, "a", "k", b($i), 0, T).ok
@@ -416,7 +416,7 @@ suite "at rest":
     S.closeShelf()
     var got = openShelf(root, rules(), atRest = key(8))
     check got.ok
-    S = got.shelf
+    S = got.value
     check S.fetchBoxItems("vault", "alice", "alice", 0, 1, T).err == boxRefused
     S.closeShelf()
 

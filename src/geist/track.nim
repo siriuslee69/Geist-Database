@@ -25,6 +25,7 @@ import runePragmas
 import ./types
 import ./sidecar
 import ./sessioncore
+import protocols/containers/answer
 
 type
   TrackedFile* {.role: truthState, tag: "appApi|db|types".} = object
@@ -35,8 +36,8 @@ type
     size*: int64
     file*: Ref
 
-proc trackFile*(s: SidecarStore, path: string, name: string = ""): tuple[ok: bool,
-    t: TrackedFile, err: string] {.role: orchestrator, tag: "sidecar|storageIo|read|write".} =
+proc trackFile*(s: SidecarStore, path: string, name: string = ""): Answer[TrackedFile] {.
+    role: orchestrator, tag: "sidecar|storageIo|read|write".} =
   ## s/path/name: track one existing file. Its hash is streamed from disk, and a
   ## locator is written unless a payload with the same hash is already stored.
   var
@@ -62,19 +63,19 @@ proc trackFile*(s: SidecarStore, path: string, name: string = ""): tuple[ok: boo
     if not put.ok:
       result.err = put.err
       return
-  result.t = TrackedFile(path: loc.target, name: loc.name, size: size,
+  result.value = TrackedFile(path: loc.target, name: loc.name, size: size,
     file: Ref(target: rtSidecar, hash: hash))
   result.ok = true
 
 proc trackFolder*(s: SidecarStore, dir: string, recursive: bool = true,
-    suffix: string = ""): tuple[ok: bool, tracked: seq[TrackedFile],
-    err: string] {.role: orchestrator, tag: "sidecar|storageIo|read|write".} =
+    suffix: string = ""): Answer[seq[TrackedFile]] {.
+        role: orchestrator, tag: "sidecar|storageIo|read|write".} =
   ## s/dir/recursive/suffix: track every file under `dir`. recursive: go into
   ## sub-folders too. suffix: track only names that end with it, e.g. ".txt".
   var
     files: seq[string] = @[]
     rel: string = ""
-    got: tuple[ok: bool, t: TrackedFile, err: string] = (false, TrackedFile(), "")
+    got: Answer[TrackedFile] = default(Answer[TrackedFile])
   if recursive:
     for f in walkDirRec(dir):
       files.add f
@@ -89,23 +90,23 @@ proc trackFolder*(s: SidecarStore, dir: string, recursive: bool = true,
     if not got.ok:
       result.err = got.err
       return
-    result.tracked.add got.t
+    result.value.add got.value
   result.ok = true
 
 proc trackFolderInto*[T: object](S: var Session, dir: string,
     make: proc (t: TrackedFile): T {.closure.}, recursive: bool = true,
-    suffix: string = ""): tuple[ok: bool, ids: seq[RowId], err: string] {.
+    suffix: string = ""): Answer[seq[RowId]] {.
     role: orchestrator, tag: "sidecar|storageIo|db|write".} =
   ## S/dir/make/recursive/suffix: track a folder and store one row per file. `make`
   ## turns a tracked file into the user's row type, so the row can carry its own
   ## metadata fields as well as the reference.
   var
-    got: tuple[ok: bool, tracked: seq[TrackedFile], err: string] =
-      (false, @[], "")
+    got: Answer[seq[TrackedFile]] =
+      default(Answer[seq[TrackedFile]])
   got = trackFolder(S.sidecarStore, dir, recursive, suffix)
   if not got.ok:
     result.err = got.err
     return
-  for t in got.tracked:
-    result.ids.add S.put(make(t))
+  for t in got.value:
+    result.value.add S.put(make(t))
   result.ok = true

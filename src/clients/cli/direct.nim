@@ -13,6 +13,7 @@ import std/[os, strutils, tables]
 import runePragmas
 import ../../geist
 import ./common
+import protocols/containers/answer
 
 ## --------------------------- direct commands ------------------------
 
@@ -23,22 +24,22 @@ proc cmdInspect*(o: Options) {.role: actor,
   ## another process currently owns.
   var
     p: string = livePath(o)
-    got: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    got: Answer[GeistFile] =
+      default(Answer[GeistFile])
   got = observe(p)
   if not got.ok:
     fail(got.err)
   echo "file:        ", p
   echo "size:        ", getFileSize(p), " B"
-  echo "index cost:  ", got.f.indexBytes, " B  (read to produce this output)"
-  echo "format:      v", got.f.header.version
-  echo "generation:  ", got.f.header.generation
-  echo "clusters:    ", got.f.header.clusterCount
+  echo "index cost:  ", got.value.indexBytes, " B  (read to produce this output)"
+  echo "format:      v", got.value.header.version
+  echo "generation:  ", got.value.header.generation
+  echo "clusters:    ", got.value.header.clusterCount
   echo ""
   echo alignLeft("role", 12), alignLeft("mode", 11), alignLeft("rows", 8),
     alignLeft("rowBytes", 10), alignLeft("addressing", 12), "offsets"
   echo repeat('-', 62)
-  for e in got.f.index:
+  for e in got.value.index:
     # rowBytes = 0 IS the declaration that rows vary, so the addressing
     # column is derived here rather than read from a stored byte.
     echo alignLeft($e.role, 12), alignLeft($e.mode, 11),
@@ -64,18 +65,18 @@ proc cmdSchema*(o: Options) {.role: actor,
   ## o: options. The schema block is stored in clear, so this needs no key.
   var
     p: string = livePath(o)
-    got: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    got: Answer[GeistFile] =
+      default(Answer[GeistFile])
     at: int = -1
     sc: tuple[s: Schema, schemaBytes: int] = (default(Schema), 0)
     i: int = 0
   got = observe(p)
   if not got.ok:
     fail(got.err)
-  at = got.f.findIndex(crEntry)
+  at = got.value.findIndex(crEntry)
   if at < 0:
     fail("no entry cluster in " & p)
-  sc = readSchemaOf(p, got.f.index[at])
+  sc = readSchemaOf(p, got.value.index[at])
   echo "type:   ", sc.s.typeName
   # The spec is what a caller would DECLARE, so it leaves out the reserved
   # identity columns -- `geist init --schema` takes this string back.
@@ -101,8 +102,8 @@ proc cmdInit*(o: Options) {.role: actor,
     tag: "cli|db|write".} =
   ## o: options carrying --schema and optionally --type.
   var
-    parsed: tuple[ok: bool, s: Schema, err: string] =
-      (false, default(Schema), "")
+    parsed: Answer[Schema] =
+      default(Answer[Schema])
     db: Session = default(Session)
     written: tuple[ok: bool, err: string] = (false, "")
   if o.schemaSpec.len == 0:
@@ -110,24 +111,24 @@ proc cmdInit*(o: Options) {.role: actor,
   parsed = parseSchemaSpec(o.typeName, o.schemaSpec)
   if not parsed.ok:
     fail(parsed.err)
-  db = openDirect(o, parsed.s, forWriting = true)
+  db = openDirect(o, parsed.value, forWriting = true)
   written = db.save()
   if not written.ok:
     fail(written.err)
   db.close()
   echo "created ", storePaths(o).dir, " with preset '",
     (if o.preset.len > 0: o.preset else: geistDefaults().preset), "'"
-  echo "schema: ", describeSchema(parsed.s)
+  echo "schema: ", describeSchema(parsed.value)
 
 proc cmdPut*(o: Options) {.role: actor,
     tag: "cli|db|write".} =
   ## o: options whose trailing arguments are `field=value` pairs.
   var
     id: RowId = 0'u64
-    pairs: tuple[ok: bool, values: Table[string, string], err: string] =
-      (false, default(Table[string, string]), "")
-    built: tuple[ok: bool, data: ByteSeq, err: string] =
-      (false, default(ByteSeq), "")
+    pairs: Answer[Table[string, string]] =
+      default(Answer[Table[string, string]])
+    built: Answer[ByteSeq] =
+      default(Answer[ByteSeq])
   if o.args.len == 0:
     fail("put needs at least one field=value")
   pairs = parsePairs(o.args)
@@ -135,10 +136,10 @@ proc cmdPut*(o: Options) {.role: actor,
     fail(pairs.err)
   writing(o, db):
     id = db.nextIdFor()
-    built = buildRow(db.entries.schema, pairs.values, db.sidecarStore, id)
+    built = buildRow(db.entries.schema, pairs.value, db.sidecarStore, id)
     if not built.ok:
       fail(built.err)
-    discard db.putRow(Row(data: built.data))
+    discard db.putRow(Row(data: built.value))
     # The id, not the position: it is what `set` and `delete` take.
     if id != 0'u64:
       echo "stored row id ", id
@@ -169,11 +170,11 @@ proc cmdSet*(o: Options) {.role: actor,
   ## stored row is replaced whole.
   var
     id: RowId = 0'u64
-    pairs: tuple[ok: bool, values: Table[string, string], err: string] =
-      (false, default(Table[string, string]), "")
+    pairs: Answer[Table[string, string]] =
+      default(Answer[Table[string, string]])
     merged: Table[string, string] = default(Table[string, string])
-    built: tuple[ok: bool, data: ByteSeq, err: string] =
-      (false, default(ByteSeq), "")
+    built: Answer[ByteSeq] =
+      default(Answer[ByteSeq])
     at: int = -1
   if o.args.len < 2:
     fail("set needs a row (id or @position) and at least one field=value")
@@ -189,12 +190,12 @@ proc cmdSet*(o: Options) {.role: actor,
     if at < 0:
       fail("no row with id " & $id)
     merged = rowValues(db.entries.schema, db.entries.rowBytesAt(uint32(at)))
-    for k, v in pairs.values:
+    for k, v in pairs.value:
       merged[k] = v
     built = buildRow(db.entries.schema, merged, db.sidecarStore, id)
     if not built.ok:
       fail(built.err)
-    discard db.putRow(Row(data: built.data))
+    discard db.putRow(Row(data: built.value))
     echo "updated row id ", id
 
 proc cmdDelete*(o: Options) {.role: actor,
@@ -277,14 +278,14 @@ proc cmdCompact*(o: Options) {.role: actor,
   ## and their ids are untouched; the file gets smaller.
   var
     before: uint32 = 0'u32
-    done: tuple[ok: bool, removed: uint32, err: string] = (false, 0'u32, "")
+    done: Answer[uint32] = default(Answer[uint32])
   writing(o, db):
     before = db.logCount()
     done = db.compact()
     if not done.ok:
       fail(done.err)
     echo "compacted: ", before, " stored rows -> ", db.logCount(),
-      " (", done.removed, " reclaimed, ", db.entryCount(), " visible)"
+      " (", done.value, " reclaimed, ", db.entryCount(), " visible)"
 
 proc cmdList*(o: Options) {.role: actor,
     tag: "cli|db|read".} =
@@ -380,8 +381,8 @@ proc cmdFind*(o: Options) {.role: actor,
     db: Session = default(Session)
     rows: seq[Row] = @[]
     at: seq[int] = @[]
-    view: tuple[ok: bool, t: TransposedFile, err: string] =
-      (false, default(TransposedFile), "")
+    view: Answer[TransposedFile] =
+      default(Answer[TransposedFile])
     scanned: uint64 = 0'u64
   if o.args.len < 2:
     fail("find needs a field and a value")
@@ -391,7 +392,7 @@ proc cmdFind*(o: Options) {.role: actor,
       describeSchema(db.entries.schema) & ")")
   view = db.transposedView()
   if view.ok:
-    scanned = findInCopy(db, view.t, o, rows, at)
+    scanned = findInCopy(db, view.value, o, rows, at)
   if scanned == 0'u64:
     findByScan(db, o, rows, at)
   emitRows(db.entries.schema, rows, o.json, at, o.transposed)

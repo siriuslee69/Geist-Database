@@ -54,6 +54,7 @@ import runePragmas
 import ./secret
 import ./keys
 import ./types
+import protocols/containers/answer
 
 const
   androidBridgeClass* = "com/siriuslee/geist/GeistKeystore"
@@ -269,8 +270,8 @@ proc getFile(k: Keystore, name: string): KeyResult {.role: decryptor,
   ## the reason, never as absent. "You never stored this" and "your
   ## password is wrong" are different things to be told.
   var
-    read: tuple[ok: bool, keys: KeySet, err: string] =
-      (false, default(KeySet), "")
+    read: Answer[KeySet] =
+      default(Answer[KeySet])
   if not fileExists(k.pathFor(name)):
     result.status = ksAbsent
     result.err = "no key called '" & name & "'"
@@ -280,13 +281,13 @@ proc getFile(k: Keystore, name: string): KeyResult {.role: decryptor,
     result.status = ksPresent
     result.err = read.err
     return
-  if read.keys.master.len == 0:
+  if read.value.master.len == 0:
     result.status = ksPresent
     result.err = "key file for '" & name & "' held no material"
     return
   result.ok = true
   result.status = ksPresent
-  result.value = read.keys.master.clone()
+  result.value = read.value.master.clone()
 
 ## ---------------------------- the api -------------------------------
 

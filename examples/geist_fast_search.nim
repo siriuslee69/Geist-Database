@@ -19,6 +19,7 @@
 import std/[os, strutils, times]
 
 import geist
+import protocols/containers/answer
 
 type
   Note = object
@@ -31,8 +32,8 @@ when isMainModule:
   var
     root: string = ""
     db: Session = default(Session)
-    view: tuple[ok: bool, t: TransposedFile, err: string] =
-      (false, default(TransposedFile), "")
+    view: Answer[TransposedFile] =
+      default(Answer[TransposedFile])
     hit: tuple[ok: bool, rows: seq[uint32], read: uint64, err: string] =
       (false, @[], 0'u64, "")
     state: TransposeStatus = default(TransposeStatus)
@@ -85,7 +86,7 @@ when isMainModule:
   view = db.transposedView()
   doAssert view.ok, view.err
   started = cpuTime()
-  hit = view.t.transposedFind("tag", "hit")
+  hit = view.value.transposedFind("tag", "hit")
   colMs = (cpuTime() - started) * 1000
 
   doAssert hit.ok, hit.err
@@ -105,7 +106,7 @@ when isMainModule:
   echo "first hit is visible row @",
     db.visibleIndexOf(hit.rows[0]), " of ", db.entryCount()
   echo "and it decodes as an ordinary object: ",
-    fromRowBytes[Note](view.t.transposedRow(hit.rows[0]).data,
-      view.t.schema).title
+    fromRowBytes[Note](view.value.transposedRow(hit.rows[0]).data,
+      view.value.schema).title
 
   db.close()

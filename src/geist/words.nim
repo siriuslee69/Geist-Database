@@ -30,6 +30,7 @@ import std/[strutils, tables]
 import tyr
 
 import runePragmas
+import protocols/containers/answer
 
 const
   wordText = staticRead("words_en.txt")
@@ -99,8 +100,8 @@ proc toWords*(A: openArray[uint8]): string {.role: helper,
       result.addWord(wordList[v])
       v = 0
 
-proc fromWords*(text: string): tuple[ok: bool, bytes: seq[uint8],
-    err: string] {.role: parser, tag: "parsing|words".} =
+proc fromWords*(text: string): Answer[seq[uint8]] {.
+    role: parser, tag: "parsing|words".} =
   ## text: words separated by spaces, any case -> the key bytes, or why not.
   var
     W: seq[string] = text.toLowerAscii().splitWhitespace()
@@ -110,22 +111,22 @@ proc fromWords*(text: string): tuple[ok: bool, bytes: seq[uint8],
     v: int = 0
     digest: Sha256Digest = default(Sha256Digest)
   if W.len notin [12, 15, 18, 21, 24]:
-    return (false, @[], "expected 12, 15, 18, 21 or 24 words, got " & $W.len)
+    return refuse[seq[uint8]]("expected 12, 15, 18, 21 or 24 words, got " & $W.len)
   bits = newSeq[uint8]((W.len * wordBits + 7) div 8)
   while i < W.len:
     v = indexOfWord(W[i])
     if v < 0:
-      return (false, @[], "word " & $(i + 1) & " ('" & W[i] &
+      return refuse[seq[uint8]]("word " & $(i + 1) & " ('" & W[i] &
         "') is not in the list")
     bits.setBits(i * wordBits, v)
     i = i + 1
   n = W.len * wordBits * 32 div 33 div 8
-  result.bytes = bits[0 ..< n]
-  digest = sha256Hash(result.bytes)
+  result.value = bits[0 ..< n]
+  digest = sha256Hash(result.value)
   i = 0
   while i < n div 4:
     if bitAt(bits, n * 8 + i) != bitAt(digest, i):
-      return (false, @[], "the words do not check out: one is mistyped or " &
+      return refuse[seq[uint8]]("the words do not check out: one is mistyped or " &
         "they are in the wrong order")
     i = i + 1
   result.ok = true

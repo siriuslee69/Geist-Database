@@ -30,6 +30,7 @@ when defined(posix):
 
 import runePragmas
 import ./textfile
+import protocols/containers/answer
 
 const
   speedFileName*: string = ".geist-speed"
@@ -153,16 +154,16 @@ proc measuredSpeedOf*(path: string): float {.role: parser, tag: "storageIo|read"
   ## file is ignored rather than refused). The file is read once per run.
   var
     full: string = absolutePath(path)
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
-      (false, initTable[string, string](), "")
+    got: Answer[Table[string, string]] =
+      Answer[Table[string, string]]Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
   if full in gSpeeds:
     return gSpeeds[full]
   if not fileExists(path / speedFileName):
     return 0.0
   got = parseKeyFile(readFile(path / speedFileName))
-  if got.ok and got.pairs.hasKey("writeMBs"):
+  if got.ok and got.value.hasKey("writeMBs"):
     try:
-      result = parseFloat(got.pairs["writeMBs"])
+      result = parseFloat(got.value["writeMBs"])
     except ValueError:
       result = 0.0
   gSpeeds[full] = result

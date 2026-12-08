@@ -66,6 +66,7 @@ import ./rowid
 import ./store
 import ./settings
 import ./folder
+import protocols/containers/answer
 
 const
   storeBaseName*: string = "main"
@@ -146,14 +147,14 @@ proc sidecarValue*(schema: Schema, data: seq[uint8], offsets: seq[int], slot: in
   ## schema/data/offsets/slot/store: the value of one slot, read through its
   ## reference (Def. 4). A payload that cannot be read is shown as its reason.
   var
-    got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+    got: Answer[ByteSeq] = default(Answer[ByteSeq])
   got = store.getSidecar(decodeRef(schema.rawAt(data, offsets, slot)))
   if not got.ok:
     result = nq.nullText("<sidecar: " & got.err & ">")
   elif schema.slots[slot].kind == skBytes:
-    result = nq.nullBytes(got.data)
+    result = nq.nullBytes(got.value)
   else:
-    result = nq.nullText(cast[string](got.data))
+    result = nq.nullText(cast[string](got.value))
 
 proc slotValue*(kind: SlotKind, text: string): nq.NullValue {.role: helper.} =
   ## kind/text: one rendered slot and how it is stored. An integer or a float
@@ -234,9 +235,10 @@ proc toNullObject*[T: object](x: T, number: int): nq.NullObject {.role: helper.}
   for fieldName, fieldValue in x.fieldPairs:
     result.fields.add nq.NullField(name: $fieldName, value: typedValue(fieldValue))
 
-proc refuseSealed(path: string): tuple[ok: bool, src: nq.NullSource, err: string] {.
+proc refuseSealed(path: string): nq.NullOpen {.
     role: helper.} =
   ## The answer for a sealed data file that an untyped or seek open was given.
+  ## NullOpen is Null-QueryAPIs' own (ok, src, err) tuple, so it stays one.
   result = (false, nil, "the store at " & path & " is sealed: search it with " &
     "sealedSource[T] and its password")
 
@@ -284,10 +286,10 @@ proc seekSource*(path: string, follow: FollowSidecars = defaultFollow(),
   var opened = openSeek(path)
   if not opened.ok:
     return (false, nil, opened.err)
-  if looksSealed(opened.h):
+  if looksSealed(opened.value):
     return refuseSealed(path)
   var
-    h = opened.h
+    h = opened.value
     live: seq[uint32] = h.livePositions()
     store: SidecarStore = sidecarStoreOf(path, cfg)
   result = nq.openRecords(path, live.len, proc (first, n: int): seq[nq.NullObject] =
@@ -337,10 +339,10 @@ proc typedSeekSource*[T: object](path: string, cfg: GeistConfig = appConfig()): 
   var opened = openSeek(path)
   if not opened.ok:
     return (false, nil, opened.err)
-  if looksSealed(opened.h):
+  if looksSealed(opened.value):
     return refuseSealed(path)
   var
-    h = opened.h
+    h = opened.value
     live: seq[uint32] = h.livePositions()
     store: SidecarStore = sidecarStoreOf(path, cfg)
   result = nq.openRecords(path, live.len, proc (first, n: int): seq[nq.NullObject] =
@@ -373,8 +375,8 @@ proc sealedSource*[T: object](dir: string, password: string,
     result.src.closeFn = proc () = close(holder.db)
 
 proc searchStore*(dir: string, q: nq.NullQuery, capacity: int = 0,
-    follow: FollowSidecars = defaultFollow(), cfg: GeistConfig = appConfig()): tuple[
-    ok: bool, res: nq.NullResult, err: string] {.role: orchestrator,
+    follow: FollowSidecars = defaultFollow(), cfg: GeistConfig = appConfig()): Answer[nq.NullResult] {.
+        role: orchestrator,
     tag: "storageIo|read".} =
   ## dir/q/capacity/follow/cfg: search one plain store. capacity 0 reads everything
   ## at once; a positive capacity streams through a ring of that many rows. The
@@ -382,25 +384,25 @@ proc searchStore*(dir: string, q: nq.NullQuery, capacity: int = 0,
   ## values of the fields that q names.
   var opened = openStoreFor(dir, q, follow, cfg)
   if not opened.ok:
-    return (false, nq.NullResult(), opened.err)
+    return Answer[nq.NullResult](ok: false, value: nq.NullResult(), err: opened.err)
   if capacity > 0:
-    result.res = nq.nullSearchStream(@[opened.src], q, capacity)
+    result.value = nq.nullSearchStream(@[opened.src], q, capacity)
   else:
-    result.res = nq.nullSearchAll(@[opened.src], q)
+    result.value = nq.nullSearchAll(@[opened.src], q)
   nq.close(opened.src)
   result.ok = true
 
 proc searchSealed*[T: object](dir: string, password: string, q: nq.NullQuery,
-    cfg: GeistConfig = appConfig(), capacity: int = 0): tuple[ok: bool,
-    res: nq.NullResult, err: string] {.role: orchestrator, tag: "storageIo|read".} =
+    cfg: GeistConfig = appConfig(), capacity: int = 0): Answer[nq.NullResult] {.
+        role: orchestrator, tag: "storageIo|read".} =
   ## dir/password/q/cfg/capacity: search one sealed store as a T. See sealedSource.
   var opened = sealedSource[T](dir, password, cfg)
   if not opened.ok:
-    return (false, nq.NullResult(), opened.err)
+    return Answer[nq.NullResult](ok: false, value: nq.NullResult(), err: opened.err)
   if capacity > 0:
-    result.res = nq.nullSearchStream(@[opened.src], q, capacity)
+    result.value = nq.nullSearchStream(@[opened.src], q, capacity)
   else:
-    result.res = nq.nullSearchAll(@[opened.src], q)
+    result.value = nq.nullSearchAll(@[opened.src], q)
   nq.close(opened.src)
   result.ok = true
 

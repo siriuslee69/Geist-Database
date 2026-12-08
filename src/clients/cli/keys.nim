@@ -27,6 +27,7 @@ import std/[os, strutils]
 import runePragmas
 import ../../geist/keyfolder
 import ./common
+import protocols/containers/answer
 
 proc keysDirOf*(o: Options): string {.role: parser, tag: "cli|config".} =
   ## o: --keys, or ~/.config/geist/keys when it was not given.
@@ -58,8 +59,8 @@ proc pickKey(f: KeyFolder, o: Options): KeyEntry {.role: parser,
   ## from the printed list when none was named.
   var
     choice: string = ""
-    found: tuple[ok: bool, entry: KeyEntry, err: string] =
-      (false, KeyEntry(), "")
+    found: Answer[KeyEntry] =
+      default(Answer[KeyEntry])
   if o.args.len > 1:
     choice = o.args[1]
   else:
@@ -72,7 +73,7 @@ proc pickKey(f: KeyFolder, o: Options): KeyEntry {.role: parser,
   found = f.findKey(choice)
   if not found.ok:
     fail(found.err)
-  result = found.entry
+  result = found.value
 
 proc nameArg(o: Options): string {.role: parser, tag: "cli|parsing".} =
   ## o: the name after the subcommand, required.
@@ -96,7 +97,7 @@ proc showKey(f: KeyFolder, o: Options) {.role: actor,
   ## here; a pair or a peer is shown by nebel, which has its fingerprint.
   var
     e: KeyEntry = f.pickKey(o)
-    sec: tuple[ok: bool, words: string, err: string] = (false, "", "")
+    sec: Answer[string] = default(Answer[string])
   echo "name:   ", e.name
   echo "kind:   ", kindName(e.kind)
   if e.kind != kkSymmetric:
@@ -112,7 +113,7 @@ proc showKey(f: KeyFolder, o: Options) {.role: actor,
     fail(sec.err)
   echo ""
   echo "SECRET (24 words) -- whoever reads these owns the key:"
-  echo "  ", sec.words
+  echo "  ", sec.value
   echo ""
   echo "elsewhere: geist keys import ", e.name, " --kind sym --words \"...\""
 

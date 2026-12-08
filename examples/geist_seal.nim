@@ -26,6 +26,7 @@
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 type
   Login = object
@@ -44,10 +45,10 @@ when isMainModule:
     key: Secret = newSealKey()
     item: Login = sampleLogin()
     sealed: SealedBlob = default(SealedBlob)
-    opened: tuple[ok: bool, value: Login, err: string] =
-      (false, default(Login), "")
-    wrong: tuple[ok: bool, value: Login, err: string] =
-      (false, default(Login), "")
+    opened: Answer[Login] =
+      default(Answer[Login])
+    wrong: Answer[Login] =
+      default(Answer[Login])
     byPassword: SealedBlob = default(SealedBlob)
 
   ## ── 1. Seal with a key: the bytes are yours to put anywhere ──

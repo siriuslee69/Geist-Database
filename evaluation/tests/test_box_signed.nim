@@ -21,7 +21,7 @@ proc shelf(name: string): BoxShelf {.role: helper.} =
     r = defaultBoxRule("archive")
   r.signed = true
   removeDir(dir)
-  result = openShelf(dir, [r]).shelf
+  result = openShelf(dir, [r]).value
 
 proc trustFor(kp: SigKeypair): TrustTable {.role: helper.} =
   ## kp: the one key the box believes.
@@ -89,7 +89,7 @@ suite "signed boxes":
     var r = S.putBoxItem("archive", "alice", "alice", "a", data, 0, T,
       labelOf(data, kp, boxZeroHead))
     S.closeShelf()
-    S = openShelf(root, R).shelf
+    S = openShelf(root, R).value
     check S.putBoxItem("archive", "alice", "alice", "b", data, 0, T,
       labelOf(data, kp, r.chainHead)).ok
     var f = S.fetchBoxItems("archive", "alice", "alice", 0, 9, T)

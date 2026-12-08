@@ -56,6 +56,7 @@ import ./keys
 import ./sessionopen
 import ./sessioncore
 import ./store
+import protocols/containers/answer
 
 const
   ringListName* = "rings"
@@ -280,7 +281,7 @@ proc sealedRow*(K: Keyrings, name, rowKey: string): seq[uint8] {.role: dataFetch
     lines: seq[string] = @[]
     parts: seq[string] = @[]
     pos: int = -1
-    idx: tuple[ok: bool, f: GeistFile, err: string] = (false, default(GeistFile), "")
+    idx: Answer[GeistFile] = default(Answer[GeistFile])
     at: int = -1
     C: ClusterBuild = default(ClusterBuild)
   if not fileExists(dir / rowMapName):
@@ -295,10 +296,10 @@ proc sealedRow*(K: Keyrings, name, rowKey: string): seq[uint8] {.role: dataFetch
   idx = readIndex(generationPaths(dir, "main", liveGeneration(dir)).dataPath)
   if pos < 0 or not idx.ok:
     return @[]
-  at = idx.f.findIndex(crEntry)
+  at = idx.value.findIndex(crEntry)
   if at < 0:
     return @[]
-  C = readCluster(generationPaths(dir, "main", liveGeneration(dir)).dataPath, idx.f.index[at])
+  C = readCluster(generationPaths(dir, "main", liveGeneration(dir)).dataPath, idx.value.index[at])
   if pos + 1 >= C.rowOffsets.len or int(C.rowOffsets[pos + 1]) > C.rows.len:
     return @[]
   result = C.rows[int(C.rowOffsets[pos]) ..< int(C.rowOffsets[pos + 1])]

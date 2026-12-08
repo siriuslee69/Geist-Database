@@ -257,20 +257,20 @@ proc benchRead() {.role: orchestrator, testKind: tkBenchmark.} =
     handle = openSeek(path)
     valueSlot = 0
   doAssert handle.ok
-  valueSlot = handle.h.schema.slotIndex("value")
+  valueSlot = handle.value.schema.slotIndex("value")
 
   echo &"--- point read out of {scanRows} rows " &
     &"(file {getFileSize(path) div 1024} KiB, " &
     &"index {indexCostBytes(path)} B)"
   echo ""
 
-  var h = handle.h
+  var h = handle.value
   report("one row", compareAlgorithms(@[
     BenchAlgo(name: "seekRow (index cached in handle)", run: proc() =
       discard h.seekRow(uint32(scanRows div 2))),
     BenchAlgo(name: "openSeek + seekRow (index re-read)", run: proc() =
       var f = openSeek(path)
-      discard f.h.seekRow(uint32(scanRows div 2))),
+      discard f.value.seekRow(uint32(scanRows div 2))),
     BenchAlgo(name: "seekObject -> Reading", run: proc() =
       discard h.seekObject[:Reading](uint32(scanRows div 2)))], 2_000, 100))
 
@@ -315,7 +315,7 @@ proc benchText() {.role: orchestrator, testKind: tkBenchmark.} =
     handle = openSeek(path)
   doAssert handle.ok
   var
-    h = handle.h
+    h = handle.value
     titleSlot = h.schema.slotIndex("title")
 
   echo &"--- text column out of {ioRows} rows " &

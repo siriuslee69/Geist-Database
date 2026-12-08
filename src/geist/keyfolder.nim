@@ -33,6 +33,7 @@ import runePragmas
 import ./keystore
 import ./secret
 import ./words
+import protocols/containers/answer
 
 const
   pairDir = "pairs"
@@ -111,8 +112,8 @@ proc listKeys*(f: KeyFolder): seq[KeyEntry] {.role: parser,
   for n in namesIn(f.dir / peerDir, ".pin"):
     result.add KeyEntry(name: n, kind: kkPeer)
 
-proc findKey*(f: KeyFolder, nameOrNumber: string): tuple[ok: bool,
-    entry: KeyEntry, err: string] {.role: parser,
+proc findKey*(f: KeyFolder, nameOrNumber: string): Answer[KeyEntry] {.
+    role: parser,
     tag: "appApi|parsing".} =
   ## nameOrNumber: a name, or the number `listKeys` printed before it (1..).
   ## A name found in two kinds is refused: say the number instead.
@@ -123,16 +124,16 @@ proc findKey*(f: KeyFolder, nameOrNumber: string): tuple[ok: bool,
   if nameOrNumber.len > 0 and nameOrNumber.allCharsInSet(Digits):
     n = parseInt(nameOrNumber)
     if n < 1 or n > L.len:
-      return (false, KeyEntry(), "there is no key number " & nameOrNumber)
-    return (true, L[n - 1], "")
+      return refuse[KeyEntry]("there is no key number " & nameOrNumber)
+    return answer[KeyEntry](L[n - 1])
   for e in L:
     if e.name == nameOrNumber:
-      result.entry = e
+      result.value = e
       hits = hits + 1
   if hits == 0:
-    return (false, KeyEntry(), "no key called '" & nameOrNumber & "'")
+    return refuse[KeyEntry]("no key called '" & nameOrNumber & "'")
   if hits > 1:
-    return (false, KeyEntry(), "'" & nameOrNumber & "' names more than " &
+    return refuse[KeyEntry]("'" & nameOrNumber & "' names more than " &
       "one key; use its number from `geist keys list`")
   result.ok = true
 
@@ -168,7 +169,7 @@ proc importWords*(S: var KeyFolder, name: string, k: KeyKind,
   ## text: the 24 words `secretWords` printed on the other machine.
   var
     err: string = S.taken(name, k)
-    got: tuple[ok: bool, bytes: seq[uint8], err: string] = (false, @[], "")
+    got: Answer[seq[uint8]] = default(Answer[seq[uint8]])
   if err.len > 0:
     return (false, err)
   if k != kkSymmetric:
@@ -177,10 +178,10 @@ proc importWords*(S: var KeyFolder, name: string, k: KeyKind,
   got = fromWords(text)
   if not got.ok:
     return (false, got.err)
-  if got.bytes.len != seedBytes:
+  if got.value.len != seedBytes:
     return (false, "a key is 24 words; these were " &
       $(text.splitWhitespace().len))
-  result = S.store.put(symPrefix & name, got.bytes)
+  result = S.store.put(symPrefix & name, got.value)
 
 
 proc dropKey*(S: var KeyFolder, e: KeyEntry): tuple[ok: bool, err: string] {.
@@ -200,8 +201,8 @@ proc dropKey*(S: var KeyFolder, e: KeyEntry): tuple[ok: bool, err: string] {.
   except CatchableError as exc:
     result = (false, exc.msg)
 
-proc secretWords*(f: KeyFolder, e: KeyEntry): tuple[ok: bool, words: string,
-    err: string] {.role: decryptor, tag: "appApi|cryptoBoundary|read".} =
+proc secretWords*(f: KeyFolder, e: KeyEntry): Answer[string] {.
+    role: decryptor, tag: "appApi|cryptoBoundary|read".} =
   ## f/e: the 24 words that rebuild this key. SECRET: whoever reads them
   ## owns the key. A peer has no secret here and gets an error.
   var
@@ -210,20 +211,20 @@ proc secretWords*(f: KeyFolder, e: KeyEntry): tuple[ok: bool, words: string,
   of kkPair: got = f.store.get(pairPrefix & e.name)
   of kkSymmetric: got = f.store.get(symPrefix & e.name)
   of kkPeer:
-    return (false, "", "a peer's secret half is theirs, not ours")
+    return refuse[string]("a peer's secret half is theirs, not ours")
   if not got.ok:
-    return (false, "", got.err)
-  result = (true, toWords(got.value.use()), "")
+    return refuse[string](got.err)
+  result = answer(toWords(got.value.use()))
 
 proc symmetricKey*(f: KeyFolder, name: string): KeyResult {.role: decryptor,
     tag: "appApi|cryptoBoundary|read".} =
   ## f/name: the 32 bytes of the symmetric key `name` (or its number in
   ## `listKeys`), to seal with -- `geist export --seal-key name` uses it.
   var
-    found: tuple[ok: bool, entry: KeyEntry, err: string] = f.findKey(name)
+    found: Answer[KeyEntry] = f.findKey(name)
   if not found.ok:
     return KeyResult(err: found.err)
-  if found.entry.kind != kkSymmetric:
+  if found.value.kind != kkSymmetric:
     return KeyResult(err: "'" & name & "' is a " &
-      kindName(found.entry.kind) & " key, not a symmetric one")
-  result = f.store.get(symPrefix & found.entry.name)
+      kindName(found.value.kind) & " key, not a symmetric one")
+  result = f.store.get(symPrefix & found.value.name)

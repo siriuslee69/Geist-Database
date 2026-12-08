@@ -227,7 +227,7 @@ suite "sealed store checks":
     K.close()
     path = generationPaths(root / "r", "main", liveGeneration(root / "r")).dataPath
     orig = readFile(path)
-    at = headerBytes + indexEntryBytes * readIndex(path).f.findIndex(crEntry)
+    at = headerBytes + indexEntryBytes * readIndex(path).value.findIndex(crEntry)
     # 50 rows -> 32: exactly one batch of 32 left, the second batch dropped.
     raw = orig
     raw[at + 4] = char(32); raw[at + 5] = char(0); raw[at + 6] = char(0); raw[at + 7] = char(0)

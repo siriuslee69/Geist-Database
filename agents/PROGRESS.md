@@ -1,4 +1,28 @@
-Commit Message: Return an explicit result from grant
+Commit Message: Answer[T] for every (ok, X, err) tuple (otter fix answers)
+
+## 2026-12-08 Answer[T] replaces the hand-made (ok, X, err) tuples
+
+```text
+  what                                             how many   by
+  -----------------------------------------------  ---------  ---------------------------
+  tuple[ok: bool, x: T, err: string] -> Answer[T]  192 sites  otter fix answers . --write
+    (return types, variables, parameters,          81 files
+    aliases such as CellText)
+  readers .x -> .value                             259 + 2    the same (README, BOXES.md)
+  type mismatches answered by the compiler loop    115        the same
+  imports of protocols/containers/answer           61         the same
+  by hand                                          4 places   tableread.nim bytes cell,
+                                                                search.nim refuseSealed,
+                                                                two test callbacks
+```
+
+Fylgia-Utils pin moved 9381c5b -> cf0b107 (Answer[T] and fromTuple live there).
+`refuseSealed` stays a tuple on purpose: it answers Null-QueryAPIs' own `NullOpen`
+tuple type, which belongs to that repository.
+
+Not changed: tuples with two or more values beside ok and err (they need a named
+object first) and the 11 declared result objects (KeyResult, UserResult, ...).
+
 
 ## 2026-11-19 Grant results
 

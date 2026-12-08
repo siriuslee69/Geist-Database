@@ -25,6 +25,7 @@ import geist/sidecar
 import geist/trust
 import geist/textfile
 import geist/crypto/hashwidths
+import protocols/containers/answer
 
 proc bytesOf(s: string): ByteSeq {.role: helper.} =
   ## s: text as the bytes a payload is made of.
@@ -33,16 +34,16 @@ proc bytesOf(s: string): ByteSeq {.role: helper.} =
 proc providerReturning(bytes: ByteSeq): SidecarProvider {.role: helper.} =
   ## bytes: what the fake provider answers with, whatever is asked.
   result = proc (s: SidecarStore, hash: ByteSeq, note: SidecarNote,
-      trust: NoteTrust): tuple[ok: bool, data: ByteSeq, err: string] {.closure,
+      trust: NoteTrust): Answer[ByteSeq] {.closure,
       gcsafe.} =
-    result = (true, bytes, "")
+    result = answer(bytes)
 
 proc providerRefusing(why: string): SidecarProvider {.role: helper.} =
   ## why: the reason the fake provider gives for having nothing.
   result = proc (s: SidecarStore, hash: ByteSeq, note: SidecarNote,
-      trust: NoteTrust): tuple[ok: bool, data: ByteSeq, err: string] {.closure,
+      trust: NoteTrust): Answer[ByteSeq] {.closure,
       gcsafe.} =
-    result = (false, @[], why)
+    result = refuse[ByteSeq](why)
 
 proc unsignedNote(hash: ByteSeq): string {.role: helper.} =
   ## A note with no signature, as a program may leave when it has nothing to sign.
@@ -91,13 +92,13 @@ suite "a payload with no file here":
       store = freshStore("geist_t_provider_read")
       payload = bytesOf("held by a provider, not here")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(payload)
     check store.leaveNote(rf.hash, unsignedNote(rf.hash)).ok
     gSidecarProvider = providerReturning(payload)
     got = store.getSidecar(rf)
     check got.ok
-    check got.data == payload
+    check got.value == payload
     # A provider that answers with other bytes is refused, whatever it claims.
     gSidecarProvider = providerReturning(bytesOf("something else entirely"))
     got = store.getSidecar(rf)
@@ -110,7 +111,7 @@ suite "a payload with no file here":
     var
       store = freshStore("geist_t_provider_none")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(bytesOf("nobody holds this"))
     check store.leaveNote(rf.hash, unsignedNote(rf.hash)).ok
     gSidecarProvider = nil
@@ -130,12 +131,12 @@ suite "the provider is asked only then":
       store = freshStore("geist_t_provider_local")
       payload = bytesOf("the file is here")
       rf: Ref = Ref()
-      got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      got: Answer[ByteSeq] = default(Answer[ByteSeq])
     rf = store.putSidecar(payload)
     gSidecarProvider = providerReturning(bytesOf("a provider that should not be asked"))
     got = store.getSidecar(rf)
     check got.ok
-    check got.data == payload
+    check got.value == payload
     gSidecarProvider = nil
 
 suite "a note knows its payload":

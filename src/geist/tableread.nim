@@ -26,9 +26,10 @@ import ./secrets
 import ./doc
 import ./toml_read
 import ./tabletext
+import protocols/containers/answer
 
 type
-  CellText = tuple[ok: bool, text: string, err: string]
+  CellText = Answer[string]
     ## One cell as plain text, or why it is not one.
 
   CellNodes = seq[seq[JsonNode]]
@@ -43,30 +44,30 @@ type
 
 ## ------------------------------ header ------------------------------
 
-proc readHeader(n: JsonNode, f: DocFormat): tuple[ok: bool, h: TableHead,
-    err: string] {.role: parser, tag: "db|parsing|read".} =
+proc readHeader(n: JsonNode, f: DocFormat): Answer[TableHead] {.
+    role: parser, tag: "db|parsing|read".} =
   ## n/f: the parsed file -> its header (Def. 4 in ./tabletext).
   var
     shape: tuple[ok: bool, value: TextShape] = (false, shRows)
     binary: tuple[ok: bool, value: BinaryForm] = (false, bfHex)
   if n.kind != JObject or n.setting("geist", "") != tableMark:
-    return (false, TableHead(), "not a Geist table file: the first line " &
+    return refuse[TableHead]("not a Geist table file: the first line " &
       "should be geist = \"table\"")
   if n.setting("version", 0) != tableTextVersion:
-    return (false, TableHead(), "table file version " &
+    return refuse[TableHead]("table file version " &
       $n.setting("version", 0) & "; this Geist reads version " &
       $tableTextVersion)
   shape = wordOf(n.setting("shape", "rows"), shapeWords)
   binary = wordOf(n.setting("binary", "hex"), binaryWords)
   if not shape.ok:
-    return (false, TableHead(), "shape must be \"rows\" or \"columns\"")
+    return refuse[TableHead]("shape must be \"rows\" or \"columns\"")
   if not binary.ok:
-    return (false, TableHead(), "binary must be \"hex\" or \"escaped\"")
-  result.h.style = TableTextStyle(format: f, shape: shape.value,
+    return refuse[TableHead]("binary must be \"hex\" or \"escaped\"")
+  result.value.style = TableTextStyle(format: f, shape: shape.value,
     binary: binary.value, sealed: n.setting("sealed", newSeq[string]()),
     salt: decodeSalt(n.setting("salt", "")))
-  result.h.typeName = n.setting("type", "Record")
-  result.h.collapse = n.setting("collapse", false)
+  result.value.typeName = n.setting("type", "Record")
+  result.value.collapse = n.setting("collapse", false)
   result.ok = true
 
 ## ------------------------------ schema ------------------------------
@@ -98,59 +99,59 @@ proc addSlot(S: var Schema, e: JsonNode): string {.role: truthBuilder,
     column: column.value, width: uint32(max(e.setting("width", 0), 0)),
     onOverflow: overflow.value)
 
-proc readSchema(n: JsonNode, h: TableHead): tuple[ok: bool, s: Schema,
-    err: string] {.role: parser, tag: "db|parsing|read".} =
+proc readSchema(n: JsonNode, h: TableHead): Answer[Schema] {.
+    role: parser, tag: "db|parsing|read".} =
   ## n/h: the parsed file and its header -> the schema it describes.
   var
     problem: string = ""
-  result.s = Schema(typeName: h.typeName, autoCollapse: h.collapse)
+  result.value = Schema(typeName: h.typeName, autoCollapse: h.collapse)
   if not n.hasKey("schema") or n["schema"].kind != JArray or
       n["schema"].len == 0:
-    return (false, Schema(), "the file has no [[schema]] entries")
+    return refuse[Schema]("the file has no [[schema]] entries")
   for e in n["schema"].items:
-    problem = if e.kind == JObject: result.s.addSlot(e)
+    problem = if e.kind == JObject: result.value.addSlot(e)
               else: "a schema entry is not a table"
     if problem.len > 0:
-      return (false, Schema(), problem)
+      return refuse[Schema](problem)
   result.ok = true
 
 ## ------------------------------- body -------------------------------
 
-proc rowNodes(r: JsonNode, s: Schema, i: int): tuple[ok: bool,
-    cells: seq[JsonNode], err: string] {.role: parser,
+proc rowNodes(r: JsonNode, s: Schema, i: int): Answer[seq[JsonNode]] {.
+    role: parser,
     tag: "db|parsing|read".} =
   ## r/s/i: row i of a rows-shaped file -> one node per slot.
   var
     j: int = 0
   if r.kind != JObject:
-    return (false, @[], "row " & $i & " is not a table")
-  result.cells = newSeq[JsonNode](s.slots.len)
+    return refuse[seq[JsonNode]]("row " & $i & " is not a table")
+  result.value = newSeq[JsonNode](s.slots.len)
   for key, v in r.pairs:
     j = s.slotIndex(key)
     if j < 0:
-      return (false, @[], "row " & $i & ": no field '" & key &
+      return refuse[seq[JsonNode]]("row " & $i & ": no field '" & key &
         "' in the schema (" & describeSchema(s) & ")")
-    result.cells[j] = v
+    result.value[j] = v
   result.ok = true
 
-proc rowsGrid(n: JsonNode, s: Schema): tuple[ok: bool, G: CellNodes,
-    err: string] {.role: parser, tag: "db|parsing|read".} =
+proc rowsGrid(n: JsonNode, s: Schema): Answer[CellNodes] {.
+    role: parser, tag: "db|parsing|read".} =
   ## n/s: a rows-shaped file -> every cell node. No `rows` at all is a
   ## table with no rows: TOML has no way to write an empty `[[rows]]`.
   var
-    line: tuple[ok: bool, cells: seq[JsonNode], err: string] =
-      (true, @[], "")
+    line: Answer[seq[JsonNode]] =
+      answer[seq[JsonNode]](@[])
     i: int = 0
   result.ok = true
   if not n.hasKey("rows"):
     return
   if n["rows"].kind != JArray:
-    return (false, @[], "rows must be a list of tables")
+    return refuse[CellNodes]("rows must be a list of tables")
   for r in n["rows"].items:
     line = rowNodes(r, s, i)
     if not line.ok:
-      return (false, @[], line.err)
-    result.G.add line.cells
+      return refuse[CellNodes](line.err)
+    result.value.add line.value
     i = i + 1
 
 proc columnProblem(s: Schema, key: string, v: JsonNode,
@@ -174,8 +175,8 @@ proc placeColumn(G: var CellNodes, j: int, v: JsonNode) {.role: truthBuilder,
     G[i][j] = item
     i = i + 1
 
-proc columnsGrid(n: JsonNode, s: Schema): tuple[ok: bool, G: CellNodes,
-    err: string] {.role: parser, tag: "db|parsing|read".} =
+proc columnsGrid(n: JsonNode, s: Schema): Answer[CellNodes] {.
+    role: parser, tag: "db|parsing|read".} =
   ## n/s: a columns-shaped (transposed) file -> every cell node, turned
   ## back so row i is `G[i]` exactly as for a rows-shaped file.
   var
@@ -186,24 +187,24 @@ proc columnsGrid(n: JsonNode, s: Schema): tuple[ok: bool, G: CellNodes,
   if not n.hasKey("columns"):
     return
   if n["columns"].kind != JObject:
-    return (false, @[], "columns must be a table of lists")
+    return refuse[CellNodes]("columns must be a table of lists")
   for key, v in n["columns"].pairs:
     problem = columnProblem(s, key, v, count)
     if problem.len > 0:
-      return (false, @[], problem)
+      return refuse[CellNodes](problem)
     count = v.len
   while i < count:
-    result.G.add newSeq[JsonNode](s.slots.len)
+    result.value.add newSeq[JsonNode](s.slots.len)
     i = i + 1
   for key, v in n["columns"].pairs:
-    result.G.placeColumn(s.slotIndex(key), v)
+    result.value.placeColumn(s.slotIndex(key), v)
 
 ## ------------------------------- cells ------------------------------
 
 proc wrongKind(want: string): CellText {.role: helper, inline,
     tag: "db|parsing".} =
   ## want: what the column needed.
-  result = (false, "", "expects " & want)
+  result = refuse[string]("expects " & want)
 
 proc intText(n: JsonNode, isId: bool): CellText {.role: parser,
     tag: "db|parsing|read".} =
@@ -212,15 +213,15 @@ proc intText(n: JsonNode, isId: bool): CellText {.role: parser,
   try:
     case n.kind
     of JInt:
-      result = (true, $n.getBiggestInt(), "")
+      result = answer[string]($n.getBiggestInt())
     of JString:
-      result = (true, (if isId: $parseBiggestUInt(n.getStr())
-                       else: $parseBiggestInt(n.getStr())), "")
+      result = answer[string]((if isId: $parseBiggestUInt(n.getStr())
+                       else: $parseBiggestInt(n.getStr())))
     else:
       result = wrongKind("an integer")
   except ValueError:
     result = wrongKind("an integer")
-  if result.ok and isId and result.text.len > 0 and result.text[0] == '-':
+  if result.ok and isId and result.value.len > 0 and result.value[0] == '-':
     result = wrongKind("an unsigned id")
 
 proc floatText(n: JsonNode): CellText {.role: parser,
@@ -228,10 +229,10 @@ proc floatText(n: JsonNode): CellText {.role: parser,
   ## n: a float cell. `1` is accepted for `1.0`; NaN and the infinities
   ## arrive quoted, because JSON has no literal for them.
   case n.kind
-  of JFloat: result = (true, $n.getFloat(), "")
-  of JInt: result = (true, $float64(n.getBiggestInt()), "")
+  of JFloat: result = answer[string]($n.getFloat())
+  of JInt: result = answer[string]($float64(n.getBiggestInt()))
   of JString:
-    result = if n.getStr() in ["nan", "inf", "-inf"]: (true, n.getStr(), "")
+    result = if n.getStr() in ["nan", "inf", "-inf"]: answer(n.getStr())
              else: wrongKind("a number")
   else: result = wrongKind("a number")
 
@@ -239,11 +240,11 @@ proc binaryText(n: JsonNode, form: BinaryForm): CellText {.role: parser,
     tag: "db|parsing|read".} =
   ## n/form: a bytes cell, written as Def. 2 says.
   var
-    raw: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+    raw: Answer[ByteSeq] = default(Answer[ByteSeq])
   if n.kind != JString:
     return wrongKind("a " & binaryWords[form] & " string")
   raw = decodeBinary(n.getStr(), form)
-  result = (raw.ok, bytesText(raw.data), raw.err)
+  result = Answer[string](ok: raw.ok, value: bytesText(raw.value), err: raw.err)
 
 proc openedText(n: JsonNode, name: string, form: BinaryForm,
     key: Secret): CellText {.role: decryptor,
@@ -255,10 +256,10 @@ proc openedText(n: JsonNode, name: string, form: BinaryForm,
     opened: SealedBlob = SealedBlob()
   if not blob.ok:
     return blob
-  opened = openWithKey(key, textBytes(blob.text),
+  opened = openWithKey(key, textBytes(blob.value),
     textBytes(sealContext & name))
-  result = if opened.ok: (true, bytesText(opened.data), "")
-           else: (false, "", "cannot open the sealed value: " & opened.err)
+  result = if opened.ok: answer(bytesText(opened.data))
+           else: refuse[string]("cannot open the sealed value: " & opened.err)
 
 proc decodeCell(s: Schema, j: int, n: JsonNode, style: TableTextStyle,
     key: Secret): CellText {.role: decryptor,
@@ -268,63 +269,63 @@ proc decodeCell(s: Schema, j: int, n: JsonNode, style: TableTextStyle,
   var
     name: string = s.nameOf(s.slots[j].nameId)
   if n.isNil or n.kind == JNull:
-    return (true, zeroText(s.slots[j].kind), "")
+    return answer(zeroText(s.slots[j].kind))
   if name in style.sealed:
     return openedText(n, name, style.binary, key)
   case s.slots[j].kind
   of skInt: result = intText(n, s.isIdSlot(j))
   of skFloat: result = floatText(n)
   of skText:
-    result = if n.kind == JString: (true, n.getStr(), "")
+    result = if n.kind == JString: answer(n.getStr())
              else: wrongKind("text")
   of skBytes, skSealed, skRef: result = binaryText(n, style.binary)
-  of skNull: result = (true, "", "")
+  of skNull: result = answer[string]("")
 
 proc decodeRow(s: Schema, cells: seq[JsonNode], i: int,
-    style: TableTextStyle, key: Secret): tuple[ok: bool,
-    texts: seq[string], err: string] {.role: decryptor,
+    style: TableTextStyle, key: Secret): Answer[seq[string]] {.
+        role: decryptor,
     tag: "cryptoBoundary|db|read".} =
   ## s/cells/i: row i's nodes -> its plain texts, or the first bad cell.
   var
-    cell: CellText = (true, "", "")
+    cell: CellText = answer[string]("")
     j: int = 0
   while j < cells.len:
     cell = decodeCell(s, j, cells[j], style, key)
     if not cell.ok:
-      return (false, @[], "row " & $i & ", field '" &
+      return refuse[seq[string]]("row " & $i & ", field '" &
         s.nameOf(s.slots[j].nameId) & "': " & cell.err)
-    result.texts.add cell.text
+    result.value.add cell.value
     j = j + 1
   result.ok = true
 
 ## ------------------------------ reading -----------------------------
 
-proc readTableNode(n: JsonNode, h: TableHead, key: Secret): tuple[ok: bool,
-    t: TextTable, err: string] {.role: orchestrator,
+proc readTableNode(n: JsonNode, h: TableHead, key: Secret): Answer[TextTable] {.
+    role: orchestrator,
     tag: "cryptoBoundary|db|read".} =
   ## n/h: the parsed file and its header.
   ## key: opens the sealed columns; may be empty when there are none.
   var
-    schema: tuple[ok: bool, s: Schema, err: string] = readSchema(n, h)
-    grid: tuple[ok: bool, G: CellNodes, err: string] = (true, @[], "")
-    line: tuple[ok: bool, texts: seq[string], err: string] = (true, @[], "")
+    schema: Answer[Schema] = readSchema(n, h)
+    grid: Answer[CellNodes] = answer[CellNodes](@[])
+    line: Answer[seq[string]] = answer[seq[string]](@[])
     refused: string = ""
     i: int = 0
   if not schema.ok:
-    return (false, TextTable(), schema.err)
-  refused = sealCheck(schema.s, h.style, key)
+    return refuse[TextTable](schema.err)
+  refused = sealCheck(schema.value, h.style, key)
   if refused.len > 0:
-    return (false, TextTable(), refused)
-  grid = if h.style.shape == shRows: rowsGrid(n, schema.s)
-         else: columnsGrid(n, schema.s)
+    return refuse[TextTable](refused)
+  grid = if h.style.shape == shRows: rowsGrid(n, schema.value)
+         else: columnsGrid(n, schema.value)
   if not grid.ok:
-    return (false, TextTable(), grid.err)
-  result.t = TextTable(schema: schema.s, style: h.style)
-  while i < grid.G.len:
-    line = decodeRow(schema.s, grid.G[i], i, h.style, key)
+    return refuse[TextTable](grid.err)
+  result.value = TextTable(schema: schema.value, style: h.style)
+  while i < grid.value.len:
+    line = decodeRow(schema.value, grid.value[i], i, h.style, key)
     if not line.ok:
-      return (false, TextTable(), line.err)
-    result.t.cells.add line.texts
+      return refuse[TextTable](line.err)
+    result.value.cells.add line.value
     i = i + 1
   result.ok = true
 
@@ -332,16 +333,16 @@ proc parsedHead(text: string, f: DocFormat): tuple[ok: bool, n: JsonNode,
     h: TableHead, err: string] {.role: parser, tag: "db|parsing|read".} =
   ## text/f: the file -> its tree and header, or why it is neither.
   var
-    parsed: tuple[ok: bool, node: JsonNode, err: string] = parseDoc(text, f)
-    head: tuple[ok: bool, h: TableHead, err: string] =
-      (false, TableHead(), "")
+    parsed: Answer[JsonNode] = parseDoc(text, f)
+    head: Answer[TableHead] =
+      default(Answer[TableHead])
   if not parsed.ok:
     return (false, nil, TableHead(), parsed.err)
-  head = readHeader(parsed.node, f)
-  result = (head.ok, parsed.node, head.h, head.err)
+  head = readHeader(parsed.value, f)
+  result = (head.ok, parsed.value, head.value, head.err)
 
-proc readTableText*(text: string, f: DocFormat, key: Secret): tuple[ok: bool,
-    t: TextTable, err: string] {.role: orchestrator,
+proc readTableText*(text: string, f: DocFormat, key: Secret): Answer[TextTable] {.
+    role: orchestrator,
     tag: "appApi|cryptoBoundary|db|read".} =
   ## text/f: a table file's contents and format.
   ## key: the key its sealed columns were sealed with.
@@ -349,17 +350,17 @@ proc readTableText*(text: string, f: DocFormat, key: Secret): tuple[ok: bool,
     p: tuple[ok: bool, n: JsonNode, h: TableHead, err: string] =
       parsedHead(text, f)
   if not p.ok:
-    return (false, TextTable(), p.err)
+    return refuse[TextTable](p.err)
   result = readTableNode(p.n, p.h, key)
 
-proc readTableText*(text: string, f: DocFormat): tuple[ok: bool,
-    t: TextTable, err: string] {.role: orchestrator,
+proc readTableText*(text: string, f: DocFormat): Answer[TextTable] {.
+    role: orchestrator,
     tag: "appApi|db|read".} =
   ## text/f: as above, for a file with nothing sealed.
   result = readTableText(text, f, initSecret([]))
 
-proc readTableText*(text: string, f: DocFormat, password: string): tuple[
-    ok: bool, t: TextTable, err: string] {.role: orchestrator,
+proc readTableText*(text: string, f: DocFormat, password: string): Answer[TextTable] {.
+    role: orchestrator,
     tag: "appApi|cryptoBoundary|db|read".} =
   ## text/f: as above.
   ## password: what sealed it. The salt comes from the file itself.
@@ -367,36 +368,36 @@ proc readTableText*(text: string, f: DocFormat, password: string): tuple[
     p: tuple[ok: bool, n: JsonNode, h: TableHead, err: string] =
       parsedHead(text, f)
   if not p.ok:
-    return (false, TextTable(), p.err)
+    return refuse[TextTable](p.err)
   if p.h.style.sealed.len > 0 and p.h.style.salt.len == 0:
-    return (false, TextTable(), "this file was sealed with a key, not a " &
+    return refuse[TextTable]("this file was sealed with a key, not a " &
       "password: there is no salt in it")
   result = readTableNode(p.n, p.h, deriveKey(password, p.h.style.salt))
 
-proc fileText(path: string): tuple[ok: bool, text: string, err: string] {.
+proc fileText(path: string): Answer[string] {.
     role: dataFetcher, tag: "db|read|storageIo".} =
   ## path: a file's contents, or why it could not be read.
   if not fileExists(path):
-    return (false, "", "no file at " & path)
+    return refuse[string]("no file at " & path)
   try:
-    result = (true, readFile(path), "")
+    result = answer(readFile(path))
   except IOError as exc:
-    result = (false, "", path & ": " & exc.msg)
+    result = refuse[string](path & ": " & exc.msg)
 
-proc readTableFile*[K: Secret | string](path: string, sealer: K): tuple[
-    ok: bool, t: TextTable, err: string] {.role: orchestrator,
+proc readTableFile*[K: Secret | string](path: string, sealer: K): Answer[TextTable] {.
+    role: orchestrator,
     tag: "appApi|cryptoBoundary|db|read|storageIo".} =
   ## path: a .json or .toml table file; the extension decides the format.
   ## sealer: what opens its sealed columns -- the key they were sealed
   ##   with, or the password (whose salt is in the file).
   var
-    got: tuple[ok: bool, text: string, err: string] = fileText(path)
+    got: Answer[string] = fileText(path)
   if not got.ok:
-    return (false, TextTable(), got.err)
-  result = readTableText(got.text, formatOf(path), sealer)
+    return refuse[TextTable](got.err)
+  result = readTableText(got.value, formatOf(path), sealer)
 
-proc readTableFile*(path: string): tuple[ok: bool, t: TextTable,
-    err: string] {.role: orchestrator, tag: "appApi|db|read|storageIo".} =
+proc readTableFile*(path: string): Answer[TextTable] {.
+    role: orchestrator, tag: "appApi|db|read|storageIo".} =
   ## path: as above, nothing sealed.
   result = readTableFile(path, initSecret([]))
 

@@ -123,9 +123,9 @@ suite "search":
       q = nq.initNullQuery(@[nq.parsePredicateSpec("body:contains=needle").p])
       found = searchStore(dir, q)
     check found.ok
-    check found.res.hits.len == 1
-    if found.res.hits.len == 1:
-      check nq.valueText(found.res.hits[0].obj.fieldOf("body").value) == body
+    check found.value.hits.len == 1
+    if found.value.hits.len == 1:
+      check nq.valueText(found.value.hits[0].obj.fieldOf("body").value) == body
     var
       typed = typedSeekSource[Doc](liveDataPath(dir, storeBaseName), docConfig(1024'u32))
     check typed.ok
@@ -174,6 +174,6 @@ suite "sidecars off":
   test "the [default] table is the run-time rubric, and it names the three settings":
     var loaded = loadGeistDefaults()
     check loaded.ok
-    check loaded.defaults.sidecars == sidecarsCompiled
-    check loaded.defaults.sidecarThreshold == 1024'u32
-    check loaded.defaults.follow == "named"
+    check loaded.value.sidecars == sidecarsCompiled
+    check loaded.value.sidecarThreshold == 1024'u32
+    check loaded.value.follow == "named"

@@ -20,6 +20,7 @@ import geist/types
 import geist/row
 import geist/dynamic
 import geist/sidecar
+import protocols/containers/answer
 
 proc storeIn(root: string): SidecarStore {.role: configurator.} =
   ## A store whose payloads go to one folder, with a small threshold.
@@ -33,17 +34,17 @@ suite "a row on the wire":
       long = repeat("w", 3000)
       store: SidecarStore = SidecarStore()
       schema: Schema = Schema()
-      built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      built: Answer[ByteSeq] = default(Answer[ByteSeq])
       wire: Row = Row()
     removeDir(root)
     createDir(root)
     store = storeIn(root)
-    schema = parseSchemaSpec("Doc", "id:int,body:text").s
+    schema = parseSchemaSpec("Doc", "id:int,body:text").value
     built = buildRow(schema, {"id": "7", "body": long}.toTable, store, 0)
     check built.ok
     # Stored: the row keeps a reference, not the text.
-    check schema.isExternal(built.data, fieldOffsets(schema, built.data), 1)
-    wire = wireRow(schema, Row(data: built.data), store)
+    check schema.isExternal(built.value, fieldOffsets(schema, built.value), 1)
+    wire = wireRow(schema, Row(data: built.value), store)
     check not schema.isExternal(wire.data, fieldOffsets(schema, wire.data), 1)
     check renderRow(schema, wire.data) == @["7", long]
 
@@ -53,16 +54,16 @@ suite "a row on the wire":
       root = getTempDir() / "geist_t_wire_plain"
       store: SidecarStore = SidecarStore()
       schema: Schema = Schema()
-      built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      built: Answer[ByteSeq] = default(Answer[ByteSeq])
       wire: Row = Row()
     removeDir(root)
     createDir(root)
     store = storeIn(root)
-    schema = parseSchemaSpec("Doc", "id:int,body:text").s
+    schema = parseSchemaSpec("Doc", "id:int,body:text").value
     built = buildRow(schema, {"id": "3", "body": "short"}.toTable, store, 0)
     check built.ok
-    wire = wireRow(schema, Row(data: built.data), store)
-    check wire.data == built.data
+    wire = wireRow(schema, Row(data: built.value), store)
+    check wire.data == built.value
 
 suite "what stays a reference":
   # {.testKind: tkEdgeCase.}
@@ -71,7 +72,7 @@ suite "what stays a reference":
       root = getTempDir() / "geist_t_wire_ref"
       store: SidecarStore = SidecarStore()
       schema: Schema = Schema()
-      built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      built: Answer[ByteSeq] = default(Answer[ByteSeq])
       wire: Row = Row()
       hex = newString(64)
     removeDir(root)
@@ -79,11 +80,11 @@ suite "what stays a reference":
     store = storeIn(root)
     for i in 0 ..< hex.len:
       hex[i] = 'b'
-    schema = parseSchemaSpec("Doc", "id:int,body:text,file:ref").s
+    schema = parseSchemaSpec("Doc", "id:int,body:text,file:ref").value
     built = buildRow(schema, {"id": "1", "body": repeat("r", 2000),
       "file": "sidecar:" & hex}.toTable, store, 0)
     check built.ok
-    wire = wireRow(schema, Row(data: built.data), store)
+    wire = wireRow(schema, Row(data: built.value), store)
     check renderRow(schema, wire.data)[1] == repeat("r", 2000)
     check decodeRef(schema.rawAt(wire.data, fieldOffsets(schema, wire.data), 2)).target ==
       rtSidecar
@@ -94,14 +95,14 @@ suite "what stays a reference":
       root = getTempDir() / "geist_t_wire_gone"
       store: SidecarStore = SidecarStore()
       schema: Schema = Schema()
-      built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+      built: Answer[ByteSeq] = default(Answer[ByteSeq])
       wire: Row = Row()
     removeDir(root)
     createDir(root)
     store = storeIn(root)
-    schema = parseSchemaSpec("Doc", "id:int,body:text").s
+    schema = parseSchemaSpec("Doc", "id:int,body:text").value
     built = buildRow(schema, {"id": "5", "body": repeat("g", 2000)}.toTable, store, 0)
     check built.ok
     removeDir(root)
-    wire = wireRow(schema, Row(data: built.data), store)
-    check wire.data == built.data
+    wire = wireRow(schema, Row(data: built.value), store)
+    check wire.data == built.value

@@ -99,12 +99,12 @@ suite "a reference column":
       hash[i] = 'a'
     r = refFromText("sidecar:" & hash)
     check r.ok
-    check r.data.len == 33
-    check decodeRef(r.data).target == rtSidecar
+    check r.value.len == 33
+    check decodeRef(r.value).target == rtSidecar
     check not refFromText("bogus").ok
     check not refFromText("sidecar:abcd").ok
     check refFromText("").ok
-    check refFromText("").data.len == 0
+    check refFromText("").value.len == 0
 
 suite "track through the CLI":
   # {.testKind: tkIntegration.}

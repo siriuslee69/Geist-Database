@@ -16,6 +16,7 @@ import ./config
 import ./show
 import ./transpose
 import ./sessioncore
+import protocols/containers/answer
 
 ## ------------------------------ showing -----------------------------
 ##
@@ -101,8 +102,8 @@ proc transposeState*(S: Session): TransposeStatus {.role: parser,
   ## S: which of the two copies is ahead, read from the files themselves.
   result = transposeState(S.baseDir, S.baseName)
 
-proc transposedView*(S: Session): tuple[ok: bool, t: TransposedFile,
-    err: string] {.role: parser, tag: "appApi|db|read".} =
+proc transposedView*(S: Session): Answer[TransposedFile] {.
+    role: parser, tag: "appApi|db|read".} =
   ## S: the column copy, opened for reading, IF it matches the live
   ## generation. A stale copy is refused rather than silently searched:
   ## the answer would be yesterday's rows, which is worse than a slow
@@ -110,8 +111,7 @@ proc transposedView*(S: Session): tuple[ok: bool, t: TransposedFile,
   var
     state: TransposeStatus = S.transposeState()
   if state.state != tsCurrent:
-    return (false, TransposedFile(),
-      "column copy is " & describeTransposeState(state.state, state.live,
+    return refuse[TransposedFile]("column copy is " & describeTransposeState(state.state, state.live,
         state.built))
   result = openTransposed(state.path)
 

@@ -19,6 +19,7 @@
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 type
   Server = object
@@ -40,9 +41,9 @@ const
 
 when isMainModule:
   var
-    toml: tuple[ok: bool, text: string, err: string] = (false, "", "")
-    back: tuple[ok: bool, text: string, err: string] = (false, "", "")
-    refused: tuple[ok: bool, text: string, err: string] = (false, "", "")
+    toml: Answer[string] = default(Answer[string])
+    back: Answer[string] = default(Answer[string])
+    refused: Answer[string] = default(Answer[string])
     read: tuple[value: MailSettings, report: DocReport] =
       (default(MailSettings), default(DocReport))
 
@@ -50,13 +51,13 @@ when isMainModule:
   toml = convertDoc(jsonText, dfJson, dfToml)
   doAssert toml.ok, toml.err
   echo "--- as TOML"
-  echo toml.text
+  echo toml.value
 
   ## ── 2. And back ──
-  back = convertDoc(toml.text, dfToml, dfJson)
+  back = convertDoc(toml.value, dfToml, dfJson)
   doAssert back.ok, back.err
   echo "--- back to JSON"
-  echo back.text
+  echo back.value
 
   ## ── 3. A value TOML has no word for is refused, with where it was ──
   refused = convertDoc("""{"server": {"host": null}}""", dfJson, dfToml)

@@ -107,7 +107,7 @@ suite "a preset can be chosen from config.toml":
     writeFile(path, "[runtime.storage]\npreset = \"cloud-sync\"\n")
     var got = loadGeistDefaults(path)
     check got.ok
-    check got.defaults.preset == "cloud-sync"
+    check got.value.preset == "cloud-sync"
 
   # {.testKind: tkEdgeCase, covers: "loadGeistDefaults".}
   test "a misspelled preset fails at load, not at the first open":
@@ -147,4 +147,4 @@ suite "a preset built into the program":
     var doc = tomlOf(libraryConfigName)
     setCurrentDir(here)
     check doc.ok
-    check doc.node.kind == JObject and doc.node.len > 0
+    check doc.value.kind == JObject and doc.value.len > 0

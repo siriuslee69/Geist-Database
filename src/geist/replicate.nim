@@ -16,6 +16,7 @@ import ./rowid
 import ./row
 import ./store
 import ./sessioncore
+import protocols/containers/answer
 
 ## --------------------------- replication ----------------------------
 ##
@@ -82,8 +83,8 @@ proc changeOf(S: Session, ident: tuple[id: RowId, flags: uint64],
     return (false, ckDeleted)
   result = (false, (if at >= 0: ckUpdated else: ckAdded))
 
-proc applyRow*(S: var Session, r: Row): tuple[ok: bool, id: RowId,
-    err: string] {.role: dataWriter, tag: "appApi|db|sync|write".} =
+proc applyRow*(S: var Session, r: Row): Answer[RowId] {.
+    role: dataWriter, tag: "appApi|db|sync|write".} =
   ## S: session receiving one row FROM A PEER.
   ## r: the row exactly as the peer stored it, identity included.
   ##
@@ -100,23 +101,23 @@ proc applyRow*(S: var Session, r: Row): tuple[ok: bool, id: RowId,
     ident: tuple[id: RowId, flags: uint64] = (default(RowId), 0'u64)
     change: tuple[same: bool, kind: ChangeKind] = (false, ckAdded)
   if S.readOnly:
-    return (false, 0'u64, S.writeRefusal())
+    return refuse[RowId](S.writeRefusal())
   shaped = validateRow(S.entries.schema, r.data)
   if not shaped.ok:
-    return (false, 0'u64, "row from peer does not fit the schema: " &
+    return refuse[RowId]("row from peer does not fit the schema: " &
       shaped.err)
   ident = S.entries.schema.identityOf(r.data)
   if S.hasIdentity() and ident.id == 0'u64:
-    return (false, 0'u64, "row from peer carries no identity")
+    return refuse[RowId]("row from peer carries no identity")
   change = S.changeOf(ident, r.data)
   if change.same:
     # Already have exactly this version.
-    return (true, ident.id, "")
+    return answer(ident.id)
   discard S.appendPacked(r.data, ident.id, ident.flags, change.kind)
-  result = (true, ident.id, "")
+  result = answer(ident.id)
 
-proc applyRows*(S: var Session, R: openArray[Row]): tuple[ok: bool,
-    applied: int, err: string] {.role: orchestrator,
+proc applyRows*(S: var Session, R: openArray[Row]): Answer[int] {.
+    role: orchestrator,
     tag: "appApi|db|sync|write".} =
   ## S/R: a batch from a peer, applied IN ORDER and flushed once.
   ##
@@ -124,22 +125,22 @@ proc applyRows*(S: var Session, R: openArray[Row]): tuple[ok: bool,
   ## swap places on the way in, or the older one would win.
   var
     i: int = 0
-    one: tuple[ok: bool, id: RowId, err: string] = (false, default(RowId), "")
+    one: Answer[RowId] = default(Answer[RowId])
     written: tuple[ok: bool, err: string] = (false, "")
     before: uint32 = 0'u32
   while i < R.len:
     before = S.logCount()
     one = S.applyRow(R[i])
     if not one.ok:
-      return (false, result.applied, one.err)
+      return Answer[int](ok: false, value: result.value, err: one.err)
     # Counted only when the log grew: a row this store already held (an
     # echo of its own push, a retried batch) is skipped and is not news.
     if S.logCount() > before:
-      result.applied = result.applied + 1
+      result.value = result.value + 1
     i = i + 1
   written = S.maybeFlush()
   if not written.ok:
-    return (false, result.applied, written.err)
+    return Answer[int](ok: false, value: result.value, err: written.err)
   result.ok = true
 
 ## --------------------------- change following -----------------------

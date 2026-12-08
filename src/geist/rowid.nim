@@ -52,6 +52,7 @@ import ./mapper
 import ./row
 import ./sidecar
 import ./store
+import protocols/containers/answer
 
 ## `rowIdColumn`, `rowFlagsColumn`, `identityColumnCount` and
 ## `tombstoneFlag` are defined in types.nim, where the codec and the
@@ -241,8 +242,8 @@ proc tombstoneRow*(s: Schema, id: RowId,
 
 proc restampRow*(s: Schema, A: openArray[uint8], id: RowId,
     flags: uint64 = 0'u64,
-    store: SidecarStore = SidecarStore()): tuple[ok: bool, data: ByteSeq,
-    err: string] {.role: truthBuilder,
+    store: SidecarStore = SidecarStore()): Answer[ByteSeq] {.
+        role: truthBuilder,
     tag: "appApi|db|sync|write".} =
   ## s: schema the row is packed against.
   ## A: a complete row whose identity is being replaced.
@@ -268,7 +269,7 @@ proc restampRow*(s: Schema, A: openArray[uint8], id: RowId,
   offsets = fieldOffsets(s, A)
   while i < s.slots.len:
     if s.isExternal(A, offsets, i):
-      return (false, @[], "column '" & s.nameOf(s.slots[i].nameId) &
+      return refuse[ByteSeq]("column '" & s.nameOf(s.slots[i].nameId) &
         "' holds a sidecar reference, so this row cannot be re-identified; " &
         "send it with the id its own database gave it")
     i = i + 1
@@ -279,9 +280,9 @@ proc restampRow*(s: Schema, A: openArray[uint8], id: RowId,
   while i < s.slots.len:
     W.writeColumn(s.rawAt(A, offsets, i))
     if W.err.len > 0:
-      return (false, @[], W.err)
+      return refuse[ByteSeq](W.err)
     i = i + 1
-  result = (true, W.finish(), "")
+  result = answer(W.finish())
 
 ## --------------------------- the live view --------------------------
 

@@ -106,6 +106,7 @@ import ./dynamic
 import ./secret
 import ./secrets
 import ./doc
+import protocols/containers/answer
 
 const
   tableMark* = "table"
@@ -218,29 +219,29 @@ proc binaryLiteral*(A: openArray[uint8], form: BinaryForm): string {.
     i = i + 1
   result.add "\""
 
-proc decodeEscaped(s: string): tuple[ok: bool, data: ByteSeq,
-    err: string] {.role: parser, tag: "db|parsing".} =
+proc decodeEscaped(s: string): Answer[ByteSeq] {.
+    role: parser, tag: "db|parsing".} =
   ## s: an escaped string as a JSON/TOML reader hands it over -- each
   ## `\u00HH` already turned into the character U+00HH -> the bytes.
   for r in s.runes:
     if int(r) > 0xFF:
-      return (false, @[], "character U+" & toHex(int(r), 4) &
+      return refuse[ByteSeq]("character U+" & toHex(int(r), 4) &
         " is not a byte; an escaped field holds only U+0000..U+00FF")
-    result.data.add uint8(int(r))
+    result.value.add uint8(int(r))
   result.ok = true
 
-proc decodeBinary*(s: string, form: BinaryForm): tuple[ok: bool,
-    data: ByteSeq, err: string] {.role: parser, tag: "db|parsing".} =
+proc decodeBinary*(s: string, form: BinaryForm): Answer[ByteSeq] {.
+    role: parser, tag: "db|parsing".} =
   ## s/form: the reverse of `binaryLiteral`, after the JSON/TOML reader has
   ## removed the quotes.
   if form == bfEscaped:
     return decodeEscaped(s)
   if s.len mod 2 != 0:
-    return (false, @[], "hex text has an odd number of letters")
+    return refuse[ByteSeq]("hex text has an odd number of letters")
   try:
-    result = (true, textBytes(parseHexStr(s)), "")
+    result = answer(textBytes(parseHexStr(s)))
   except ValueError:
-    result = (false, @[], "not hex: '" & s & "'")
+    result = refuse[ByteSeq]("not hex: '" & s & "'")
 
 proc numberLiteral(text: string): string {.role: helper, inline,
     tag: "db|formatting".} =
@@ -298,7 +299,7 @@ proc plainLiteral(s: Schema, slot: int, text: string,
   of skNull: result = "\"\""
 
 proc sealedLiteral(name, text: string, form: BinaryForm,
-    key: Secret): tuple[ok: bool, lit: string, err: string] {.
+    key: Secret): Answer[string] {.
     role: encryptor, tag: "cryptoBoundary|db|write".} =
   ## name/text: the column and the cell's plain text (Def. 3).
   ## form/key: how to write the sealed bytes, and what seals them.
@@ -306,29 +307,29 @@ proc sealedLiteral(name, text: string, form: BinaryForm,
     blob: SealedBlob = sealWithKey(key, textBytes(text),
       textBytes(sealContext & name))
   if not blob.ok:
-    return (false, "", "sealing '" & name & "': " & blob.err)
-  result = (true, binaryLiteral(blob.data, form), "")
+    return refuse[string]("sealing '" & name & "': " & blob.err)
+  result = answer(binaryLiteral(blob.data, form))
 
 proc rowLiterals(s: Schema, A: openArray[uint8], style: TableTextStyle,
-    key: Secret, store: SidecarStore): tuple[ok: bool, lits: seq[string],
-    err: string] {.role: encryptor, tag: "cryptoBoundary|db|write".} =
+    key: Secret, store: SidecarStore): Answer[seq[string]] {.
+        role: encryptor, tag: "cryptoBoundary|db|write".} =
   ## s/A: one row -> every cell as its literal, in slot order.
   ## style/key/store: which columns to seal and how, and the sidecar.
   var
     offsets: seq[int] = fieldOffsets(s, A)
     name: string = ""
     text: string = ""
-    sealed: tuple[ok: bool, lit: string, err: string] = (true, "", "")
+    sealed: Answer[string] = answer[string]("")
     j: int = 0
   while j < s.slots.len:
     name = s.nameOf(s.slots[j].nameId)
     text = plainCell(s, A, offsets, j, store)
     sealed = if name in style.sealed: sealedLiteral(name, text,
                style.binary, key)
-             else: (true, plainLiteral(s, j, text, style.binary), "")
+             else: answer(plainLiteral(s, j, text, style.binary))
     if not sealed.ok:
-      return (false, @[], sealed.err)
-    result.lits.add sealed.lit
+      return refuse[seq[string]](sealed.err)
+    result.value.add sealed.value
     j = j + 1
   result.ok = true
 
@@ -456,18 +457,18 @@ proc renderToml(L: TableLayout, shape: TextShape): string {.
     result.add tomlBlock("[columns]", L.columns)
 
 proc literalGrid(s: Schema, R: openArray[Row], style: TableTextStyle,
-    key: Secret, store: SidecarStore): tuple[ok: bool, G: seq[seq[string]],
-    err: string] {.role: encryptor, tag: "cryptoBoundary|db|write".} =
+    key: Secret, store: SidecarStore): Answer[seq[seq[string]]] {.
+        role: encryptor, tag: "cryptoBoundary|db|write".} =
   ## s/R: every row -> its literals, row i at `G[i]`.
   ## style/key/store: as for `rowLiterals`. Raises when a sidecar value
   ##   is missing; `tableText` turns that into an error.
   var
-    line: tuple[ok: bool, lits: seq[string], err: string] = (true, @[], "")
+    line: Answer[seq[string]] = answer[seq[string]](@[])
   for r in R:
     line = rowLiterals(s, r.data, style, key, store)
     if not line.ok:
-      return (false, @[], line.err)
-    result.G.add line.lits
+      return refuse[seq[seq[string]]](line.err)
+    result.value.add line.value
   result.ok = true
 
 proc layoutOf(s: Schema, style: TableTextStyle,
@@ -487,8 +488,8 @@ proc layoutOf(s: Schema, style: TableTextStyle,
 
 proc tableText*(s: Schema, R: openArray[Row],
     style: TableTextStyle, key: Secret,
-    store: SidecarStore = SidecarStore()): tuple[ok: bool, text: string,
-    err: string] {.role: orchestrator,
+    store: SidecarStore = SidecarStore()): Answer[string] {.
+        role: orchestrator,
     tag: "appApi|cryptoBoundary|db|write".} =
   ## s/R: the schema and the rows to write.
   ## style: format, shape, binary form and sealed columns.
@@ -499,31 +500,31 @@ proc tableText*(s: Schema, R: openArray[Row],
   ##   if t.ok: writeFile("notes.toml", t.text)
   var
     L: TableLayout = TableLayout()
-    grid: tuple[ok: bool, G: seq[seq[string]], err: string] = (true, @[], "")
+    grid: Answer[seq[seq[string]]] = answer[seq[seq[string]]](@[])
     refused: string = sealCheck(s, style, key)
   if refused.len > 0:
-    return (false, "", refused)
+    return refuse[string](refused)
   try:
     grid = literalGrid(s, R, style, key, store)
   except CatchableError as exc:
-    return (false, "", "reading a row: " & exc.msg)
+    return refuse[string]("reading a row: " & exc.msg)
   if not grid.ok:
-    return (false, "", grid.err)
-  L = layoutOf(s, style, grid.G)
-  result.text = if style.format == dfJson: renderJson(L, style.shape)
+    return refuse[string](grid.err)
+  L = layoutOf(s, style, grid.value)
+  result.value = if style.format == dfJson: renderJson(L, style.shape)
                 else: renderToml(L, style.shape)
   result.ok = true
 
 proc tableText*(s: Schema, R: openArray[Row],
     style: TableTextStyle = defaultTableTextStyle(),
-    store: SidecarStore = SidecarStore()): tuple[ok: bool, text: string,
-    err: string] {.role: orchestrator, tag: "appApi|db|write".} =
+    store: SidecarStore = SidecarStore()): Answer[string] {.
+        role: orchestrator, tag: "appApi|db|write".} =
   ## s/R/style/store: as above, with nothing sealed.
   result = tableText(s, R, style, initSecret([]), store)
 
 proc tableText*(s: Schema, R: openArray[Row], style: TableTextStyle,
-    password: string, store: SidecarStore = SidecarStore()): tuple[ok: bool,
-    text: string, err: string] {.role: orchestrator,
+    password: string, store: SidecarStore = SidecarStore()): Answer[string] {.
+        role: orchestrator,
     tag: "appApi|cryptoBoundary|db|write".} =
   ## s/R/style/store: as above.
   ## password: turned into a key once, with a fresh salt the file keeps.

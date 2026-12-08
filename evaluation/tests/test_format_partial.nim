@@ -26,8 +26,8 @@ suite "format":
   test "index read cost is independent of row count":
     var r = readIndex(path)
     check r.ok
-    check r.f.indexBytes == headerBytes + indexEntryBytes
-    check r.f.index[0].rowCount == 12'u32
+    check r.value.indexBytes == headerBytes + indexEntryBytes
+    check r.value.index[0].rowCount == 12'u32
 
   # {.testKind: tkUnit.}
   test "a single row is addressable without loading the cluster":
@@ -36,13 +36,13 @@ suite "format":
     # schema; the raw `readRowAt` is only valid for a dense cluster.
     var h = openSeek(path)
     check h.ok
-    check not h.h.isDenseHandle()
+    check not h.value.isDenseHandle()
     var
-      row = h.h.seekRow(7'u32)
-      offs = fieldOffsets(h.h.schema, row.data)
-    check h.h.schema.u64At(row.data, offs, 0) == 7'u64
-    check h.h.schema.u64At(row.data, offs, 2) == 21'u64
-    check h.h.seekObject[:Row3](7'u32).name == "row-7"
+      row = h.value.seekRow(7'u32)
+      offs = fieldOffsets(h.value.schema, row.data)
+    check h.value.schema.u64At(row.data, offs, 0) == 7'u64
+    check h.value.schema.u64At(row.data, offs, 2) == 21'u64
+    check h.value.seekObject[:Row3](7'u32).name == "row-7"
 
   # {.testKind: tkUnit.}
   test "an all-fixed schema stays dense and addresses arithmetically":
@@ -59,18 +59,18 @@ suite "format":
     col.close()
     var dh = openSeek(dp)
     check dh.ok
-    check dh.h.isDenseHandle()
+    check dh.value.isDenseHandle()
     # Two declared columns plus the two reserved identity columns, all
     # colFixed at 8 B. Identity does not cost density -- only width.
-    check dh.h.entry.rowBytes == 32'u32
-    check dh.h.seekObject[:Dense](4'u32).b == 12
+    check dh.value.entry.rowBytes == 32'u32
+    check dh.value.seekObject[:Dense](4'u32).b == 12
     removeDir(droot)
 
   # {.testKind: tkUnit.}
   test "a full cluster read reconstructs objects":
     var
       r = readIndex(path)
-      full = readCluster(path, r.f.index[0])
+      full = readCluster(path, r.value.index[0])
     check full.rowCount == 12'u32
     check objectAt[Row3](full, 5'u32).name == "row-5"
 
@@ -78,8 +78,8 @@ suite "format":
   test "changed clusters are detected from the index alone":
     var
       before = readIndex(path)
-      c2 = readCluster(path, before.f.index[0])
+      c2 = readCluster(path, before.value.index[0])
     c2.addRow(Row3(id: 99, name: "new", score: 1))
     check writeGeistFile(path, @[c2]).ok
     var after = readIndex(path)
-    check changedClusters(before.f, after.f) == @[0]
+    check changedClusters(before.value, after.value) == @[0]

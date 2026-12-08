@@ -133,9 +133,9 @@ suite "seek: partial reads without loading the cluster":
 
     var h = openSeek(path)
     check h.ok
-    check h.h.rowCount() == 200'u32
-    check h.h.seekObject[:Note](150'u32).id == 150
-    check h.h.seekText(7'u32, h.h.schema.slotIndex("title")) == "t7"
+    check h.value.rowCount() == 200'u32
+    check h.value.seekObject[:Note](150'u32).id == 150
+    check h.value.seekText(7'u32, h.value.schema.slotIndex("title")) == "t7"
     removeDir(root)
 
   # {.testKind: tkEdgeCase.}
@@ -172,15 +172,15 @@ suite "seek: partial reads without loading the cluster":
 
     var h = openSeek(path)
     check h.ok
-    var col = h.h.seekFixedColumn(h.h.schema.slotIndex("value"))
+    var col = h.value.seekFixedColumn(h.value.schema.slotIndex("value"))
     check col.len == 100
     check col[0] == 0'u64
     check col[99] == 99'u64
     # Equality scan returns indices, so the caller decides what to fetch.
-    var hits = h.h.seekMatching(h.h.schema.slotIndex("sensor"), 2'u64)
+    var hits = h.value.seekMatching(h.value.schema.slotIndex("sensor"), 2'u64)
     check hits.len == 25
     check hits[0] == 2'u32
-    var capped = h.h.seekMatching(h.h.schema.slotIndex("sensor"), 2'u64, 5)
+    var capped = h.value.seekMatching(h.value.schema.slotIndex("sensor"), 2'u64, 5)
     check capped.len == 5
     removeDir(root)
 
@@ -197,7 +197,7 @@ suite "seek: partial reads without loading the cluster":
 
     var h = openSeek(path)
     check h.ok
-    var col = h.h.seekColumnBytes(h.h.schema.slotIndex("title"))
+    var col = h.value.seekColumnBytes(h.value.schema.slotIndex("title"))
     check col.len == 30
     check cast[string](col[5]) == "title-5"
     check cast[string](col[29]) == "title-29"
@@ -216,18 +216,18 @@ suite "seek: partial reads without loading the cluster":
 
     var h = openSeek(path)
     check h.ok
-    var win = h.h.seekRange(100'u32, 50'u32)
+    var win = h.value.seekRange(100'u32, 50'u32)
     check win.len == 50
     # Address the column by NAME: slot 0 is the reserved __rowId now, and a
     # test that hardcodes a position tests the wrong thing anyway.
-    var sensorSlot = h.h.schema.slotIndex("sensor")
-    check h.h.schema.u64At(win[0].data,
-      fieldOffsets(h.h.schema, win[0].data), sensorSlot) == 100'u64
-    check h.h.schema.u64At(win[49].data,
-      fieldOffsets(h.h.schema, win[49].data), sensorSlot) == 149'u64
+    var sensorSlot = h.value.schema.slotIndex("sensor")
+    check h.value.schema.u64At(win[0].data,
+      fieldOffsets(h.value.schema, win[0].data), sensorSlot) == 100'u64
+    check h.value.schema.u64At(win[49].data,
+      fieldOffsets(h.value.schema, win[49].data), sensorSlot) == 149'u64
     # A window past the end is clamped, not an error.
-    check h.h.seekRange(490'u32, 100'u32).len == 10
-    check h.h.seekRange(9999'u32, 10'u32).len == 0
+    check h.value.seekRange(490'u32, 100'u32).len == 10
+    check h.value.seekRange(9999'u32, 10'u32).len == 0
     removeDir(root)
 
   # {.testKind: tkEdgeCase.}
@@ -242,7 +242,7 @@ suite "seek: partial reads without loading the cluster":
     var h = openSeek(path)
     check h.ok
     expect IndexDefect:
-      discard h.h.seekRow(5'u32)
+      discard h.value.seekRow(5'u32)
     removeDir(root)
 
   # {.testKind: tkUnit.}
@@ -256,7 +256,7 @@ suite "seek: partial reads without loading the cluster":
       path = rs.session.dataPath()
       h = openSeek(path)
     check h.ok
-    check not h.h.isStale()
+    check not h.value.isStale()
     rs.close()
     removeDir(root)
 

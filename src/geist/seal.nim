@@ -37,32 +37,33 @@ import ./types
 import ./secret
 import ./secrets
 import ./doc
+import protocols/containers/answer
 
 proc objectBytes[T](x: T): ByteSeq {.role: truthBuilder,
     tag: "codecBoundary|cryptoBoundary".} =
   ## x: the object as compact JSON bytes -- what gets sealed.
   result = textBytes($toNode(x))
 
-proc objectFrom[T](opened: SealedBlob): tuple[ok: bool, value: T,
-    err: string] {.role: parser, tag: "codecBoundary|cryptoBoundary".} =
+proc objectFrom[T](opened: SealedBlob): Answer[T] {.
+    role: parser, tag: "codecBoundary|cryptoBoundary".} =
   ## opened: the result of an open. Its bytes back into a T, starting from
   ## T's defaults, so a field the blob does not mention keeps its default.
   ## A field of the WRONG type is an error, not a silent default: it means
   ## this blob was sealed from a different type.
   var
-    parsed: tuple[ok: bool, node: JsonNode, err: string] =
-      (false, newJObject(), "")
+    parsed: Answer[JsonNode] =
+      Answer[JsonNode](ok: false, value: newJObject(), err: "")
     report: DocReport = DocReport(ok: true)
   if not opened.ok:
-    return (false, default(T), opened.err)
+    return refuse[T](opened.err)
   parsed = parseDoc(bytesText(opened.data), dfJson)
   if not parsed.ok:
-    return (false, default(T), "the sealed bytes are not an object: " &
+    return refuse[T]("the sealed bytes are not an object: " &
       parsed.err)
   result.value = default(T)
-  fromNode(parsed.node, result.value, "", report)
+  fromNode(parsed.value, result.value, "", report)
   if report.mistyped.len > 0:
-    return (false, default(T), "sealed from a different type; these " &
+    return refuse[T]("sealed from a different type; these " &
       "fields do not fit: " & $report.mistyped)
   result.ok = true
 
@@ -76,7 +77,7 @@ proc sealObject*[T](x: T, key: Secret, aad: string = ""): SealedBlob {.
   result = sealWithKey(key, objectBytes(x), textBytes(aad))
 
 proc openObject*[T](blob: openArray[uint8], key: Secret,
-    aad: string = ""): tuple[ok: bool, value: T, err: string] {.
+    aad: string = ""): Answer[T] {.
     role: decryptor, tag: "appApi|cryptoBoundary|read".} =
   ## blob/key/aad: the reverse of `sealObject`, into a T.
   result = objectFrom[T](openWithKey(key, blob, textBytes(aad)))
@@ -92,7 +93,7 @@ proc sealObjectWithPassword*[T](x: T, password: string,
   result = sealWithPassword(password, objectBytes(x), textBytes(aad))
 
 proc openObjectWithPassword*[T](blob: openArray[uint8], password: string,
-    aad: string = ""): tuple[ok: bool, value: T, err: string] {.
+    aad: string = ""): Answer[T] {.
     role: decryptor, tag: "appApi|cryptoBoundary|read".} =
   ## blob/password/aad: the reverse of `sealObjectWithPassword`.
   result = objectFrom[T](openWithPassword(password, blob, textBytes(aad)))

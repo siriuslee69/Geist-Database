@@ -60,11 +60,11 @@ suite "packed storage":
     c.close()
     var idx = readIndex(path)
     check idx.ok
-    var at = idx.f.findIndex(crEntry)
+    var at = idx.value.findIndex(crEntry)
     check at >= 0
     # rowBytes = 0 is how the index declares "rows vary, consult the
     # offset table" -- derived from the schema, not a stored layout byte.
-    check idx.f.index[at].rowBytes == 0'u32
+    check idx.value.index[at].rowBytes == 0'u32
     removeDir(root)
 
   # {.testKind: tkUnit.}
@@ -257,7 +257,7 @@ suite "packed storage":
       built = buildRow(s.entries.schema,
         {"id": "1", "title": "hello"}.toTable, s.sidecarStore, id)
     check built.ok
-    check s.putRow(Row(data: built.data)) == id
+    check s.putRow(Row(data: built.value)) == id
     check s.entryCount() == 1'u32
     s.close()
     removeDir(root)

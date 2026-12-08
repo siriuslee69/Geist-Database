@@ -29,7 +29,7 @@ suite "words":
       "abandon abandon abandon abandon abandon about"
     check toWords(f) == "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo " &
       "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
-    check fromWords(toWords(f)).bytes == f
+    check fromWords(toWords(f)).value == f
 
   # {.testKind: tkEdgeCase.}
   test "a wrong word, a wrong count and an unknown word are refused":
@@ -47,10 +47,10 @@ suite "key folder":
       e: KeyEntry = KeyEntry()
     check a.newSymmetric("backup").ok
     check a.listKeys().len == 1
-    e = a.findKey("backup").entry
+    e = a.findKey("backup").value
     check e.kind == kkSymmetric
-    check b.importWords("backup", kkSymmetric, a.secretWords(e).words).ok
-    check b.secretWords(e).words == a.secretWords(e).words
+    check b.importWords("backup", kkSymmetric, a.secretWords(e).value).ok
+    check b.secretWords(e).value == a.secretWords(e).value
 
   # {.testKind: tkEdgeCase.}
   test "a pair is refused here: nebel imports pairs":
@@ -64,4 +64,4 @@ suite "key folder":
       a: KeyFolder = openKeyFolder(scratch("e"), "right")
       w: KeyFolder = openKeyFolder(scratch("e"), "wrong")
     check a.newSymmetric("k").ok
-    check not w.secretWords(w.findKey("k").entry).ok
+    check not w.secretWords(w.findKey("k").value).ok

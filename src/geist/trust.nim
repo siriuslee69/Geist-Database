@@ -40,6 +40,7 @@ import runePragmas
 import ./types
 import ./textfile
 import tyr/signatures
+import protocols/containers/answer
 
 const
   sigAlgorithmNames*: array[7, string] = ["ed25519", "dilithium44",
@@ -80,8 +81,8 @@ proc knownAlgorithm*(name: string): bool {.role: parser, tag: "cryptoBoundary".}
   ## name: a signature algorithm this build can verify.
   result = name in sigAlgorithmNames
 
-proc parseTrustFile*(text: string): tuple[ok: bool, table: TrustTable,
-    err: string] {.role: parser, tag: "cryptoBoundary|read".} =
+proc parseTrustFile*(text: string): Answer[TrustTable] {.
+    role: parser, tag: "cryptoBoundary|read".} =
   ## text: a trusted keys file. Refused on the first line that is not understood, so a
   ## typo can never quietly trust less (or more) than was meant.
   var
@@ -104,12 +105,12 @@ proc parseTrustFile*(text: string): tuple[ok: bool, table: TrustTable,
     if key.len == 0:
       result.err = "trusted keys, line " & $n & ": the key is not hex"
       return
-    result.table.keys.add TrustedKey(signer: fields[0], algorithm: fields[1],
+    result.value.keys.add TrustedKey(signer: fields[0], algorithm: fields[1],
       publicKey: key)
   result.ok = true
 
-proc loadTrustFile*(path: string): tuple[ok: bool, table: TrustTable,
-    err: string] {.role: parser, tag: "cryptoBoundary|storageIo|read".} =
+proc loadTrustFile*(path: string): Answer[TrustTable] {.
+    role: parser, tag: "cryptoBoundary|storageIo|read".} =
   ## path: the trusted keys file; "" means the default place. A missing file is an
   ## empty table, which trusts nobody: that is not an error, only a fact.
   var
@@ -189,34 +190,34 @@ proc renderNote*(fields: seq[tuple[key, value: string]], sig: string): string {.
     all.add (key: "sig", value: sig)
   result = renderFile(all)
 
-proc parseNote*(text: string, needHash: bool = true): tuple[ok: bool,
-    note: SidecarNote, err: string] {.role: parser, tag: "cryptoBoundary|read".} =
+proc parseNote*(text: string, needHash: bool = true): Answer[SidecarNote] {.
+    role: parser, tag: "cryptoBoundary|read".} =
   ## text: a note file. Refused when the digest does not match, the marker is not
   ## there, or the hash is not a full hash: a note that cannot be trusted names
   ## nothing.
   ## needHash: false for a signed text that stands for no payload (a request, see
   ##   a request). Its hash may be missing; every other check stays the same.
   var
-    got: tuple[ok: bool, pairs: Table[string, string], err: string] =
+    got: Answer[Table[string, string]] =
       parseKeyFile(text)
   if not got.ok:
     result.err = got.err
     return
-  if got.pairs.getOrDefault(noteMarker, "") != "1":
+  if got.value.getOrDefault(noteMarker, "") != "1":
     result.err = "not a note this build reads (no " & noteMarker & " = 1)"
     return
-  if needHash and not got.pairs.hasKey("hash"):
+  if needHash and not got.value.hasKey("hash"):
     result.err = "a note must say its hash"
     return
-  result.note.hash = unhexText(got.pairs.getOrDefault("hash", ""))
-  if needHash and result.note.hash.len != fullDigestBytes:
+  result.value.hash = unhexText(got.value.getOrDefault("hash", ""))
+  if needHash and result.value.hash.len != fullDigestBytes:
     result.err = "a note's hash is not a full hash"
     return
-  result.note.sig = got.pairs.getOrDefault("sig", "")
-  for key, value in got.pairs.pairs:
+  result.value.sig = got.value.getOrDefault("sig", "")
+  for key, value in got.value.pairs:
     if key != "sig":
-      result.note.fields.add (key: key, value: value)
-  result.note.fields = sortedFields(result.note.fields)
+      result.value.fields.add (key: key, value: value)
+  result.value.fields = sortedFields(result.value.fields)
   result.ok = true
 
 proc noteValue*(note: SidecarNote, key: string): string {.role: parser.} =

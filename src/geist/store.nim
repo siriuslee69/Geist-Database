@@ -22,6 +22,7 @@ import ./sidecar
 import ./row
 import ./crypto/hashing
 import ./bytecheck
+import protocols/containers/answer
 
 type
   ClusterBuild* {.role: truthState, tag: "db|storageIo|types".} = object
@@ -395,35 +396,35 @@ proc readAt*(path: string, at: uint64, n: int): ByteSeq {.role: dataFetcher,
     raise newException(IOError, path & ": read " & $got & " of " & $n &
       " bytes at " & $at)
 
-proc readIndex*(path: string): tuple[ok: bool, f: GeistFile, err: string] {.
+proc readIndex*(path: string): Answer[GeistFile] {.
     role: dataFetcher, tag: "appApi|db|storageIo|read".} =
   ## path: file whose header and cluster index are read WITHOUT touching
   ## a single row. This is the daemon's observation path: cost is
   ## `headerBytes + indexEntryBytes * clusterCount` regardless of file size.
   var
     head: ByteSeq = @[]
-    decoded: tuple[ok: bool, h: FileHeader, err: string] =
-      (false, default(FileHeader), "")
+    decoded: Answer[FileHeader] =
+      default(Answer[FileHeader])
     raw: ByteSeq = @[]
     i: int = 0
   if not fileExists(path):
-    return (false, GeistFile(), "no such Geist file: " & path)
+    return refuse[GeistFile]("no such Geist file: " & path)
   try:
     head = readAt(path, 0'u64, headerBytes)
     decoded = decodeHeader(head)
     if not decoded.ok:
-      return (false, GeistFile(), decoded.err)
+      return refuse[GeistFile](decoded.err)
     # The index length comes from the header; readAt refuses it when the
     # file is not that long, instead of allocating what a bad count says.
     raw = readAt(path, uint64(headerBytes),
-      int(decoded.h.clusterCount) * indexEntryBytes)
+      int(decoded.value.clusterCount) * indexEntryBytes)
   except IOError as exc:
-    return (false, GeistFile(), exc.msg)
-  result.f.header = decoded.h
-  result.f.indexBytes = headerBytes +
-    int(decoded.h.clusterCount) * indexEntryBytes
-  while i < int(decoded.h.clusterCount):
-    result.f.index.add decodeIndexEntry(raw, i * indexEntryBytes)
+    return refuse[GeistFile](exc.msg)
+  result.value.header = decoded.value
+  result.value.indexBytes = headerBytes +
+    int(decoded.value.clusterCount) * indexEntryBytes
+  while i < int(decoded.value.clusterCount):
+    result.value.index.add decodeIndexEntry(raw, i * indexEntryBytes)
     i = i + 1
   result.ok = true
 

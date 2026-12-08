@@ -10,6 +10,7 @@
 ## that one and never name this module.
 
 import runePragmas
+import protocols/containers/answer
 
 const
   fullDigestBytes* = 32
@@ -43,17 +44,16 @@ proc hashName*(k: HashKind): string {.role: helper,
   of hkSha3: result = "sha3"
   of hkGimli: result = "gimli"
 
-proc parseHashKind*(s: string): tuple[ok: bool, kind: HashKind,
-    err: string] {.role: parser,
+proc parseHashKind*(s: string): Answer[HashKind] {.
+    role: parser,
     tag: "config|cryptoBoundary|parsing".} =
   ## s: algorithm name from a config file or command line.
   case s
-  of "blake3", "b3": result = (true, hkBlake3, "")
-  of "sha3": result = (true, hkSha3, "")
-  of "gimli": result = (true, hkGimli, "")
+  of "blake3", "b3": result = answer(hkBlake3)
+  of "sha3": result = answer(hkSha3)
+  of "gimli": result = answer(hkGimli)
   else:
-    result = (false, hkBlake3,
-      "unknown hash '" & s & "'; expected blake3, sha3 or gimli")
+    result = Answer[HashKind](ok: false, value: hkBlake3, err: "unknown hash '" & s & "'; expected blake3, sha3 or gimli")
 
 proc validDigestBytes*(n: int): bool {.role: sanitizer, inline,
     tag: "config|cryptoBoundary|read".} =

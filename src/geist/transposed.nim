@@ -21,6 +21,7 @@ import ./store
 import ./keys
 import ./dynamic
 import ./bytecheck
+import protocols/containers/answer
 
 const
   transposedMagic* = "GETR1"
@@ -141,8 +142,8 @@ proc isDenseColumn*(s: Schema, slot: int): bool {.role: parser, inline,
 
 ## ----------------------------- reading ------------------------------
 
-proc readTransposed(path: string): tuple[ok: bool, t: TransposedFile,
-    err: string] {.role: parser,
+proc readTransposed(path: string): Answer[TransposedFile] {.
+    role: parser,
     tag: "db|read|storageIo".} =
   ## path: a transposed file whose DIRECTORY is read -- not its data.
   ## May raise IOError; `openTransposed` turns that into an answer.
@@ -161,43 +162,41 @@ proc readTransposed(path: string): tuple[ok: bool, t: TransposedFile,
     e: ColumnRegion = default(ColumnRegion)
     so: int = 0
   if not fileExists(path):
-    return (false, TransposedFile(), "no transposed file at " & path)
+    return refuse[TransposedFile]("no transposed file at " & path)
   try:
     size = getFileSize(path)
   except CatchableError as exc:
-    return (false, TransposedFile(), exc.msg)
+    return refuse[TransposedFile](exc.msg)
   if size < 31:
-    return (false, TransposedFile(), path & " is too short to be a " &
+    return refuse[TransposedFile](path & " is too short to be a " &
       "transposed file")
   head = readAt(path, 0'u64, 31)
   while o < transposedMagic.len:
     if head[o] != uint8(transposedMagic[o]):
-      return (false, TransposedFile(), path & " is not a transposed file")
+      return refuse[TransposedFile](path & " is not a transposed file")
     o = o + 1
   o = 5
   if head.getU16(o) != transposedVersion:
-    return (false, TransposedFile(),
-      path & " is a transposed file of version " & $head.getU16(o) &
+    return refuse[TransposedFile](path & " is a transposed file of version " & $head.getU16(o) &
       "; this build writes version " & $transposedVersion)
   o = o + 2
-  result.t.path = path
-  result.t.generation = head.getU64(o); o = o + 8
-  result.t.rowCount = head.getU32(o); o = o + 4
-  result.t.headerBytes = head.getU32(o); o = o + 4
+  result.value.path = path
+  result.value.generation = head.getU64(o); o = o + 8
+  result.value.rowCount = head.getU32(o); o = o + 4
+  result.value.headerBytes = head.getU32(o); o = o + 4
   n = int(head.getU32(o)); o = o + 4
   if n <= 0 or n > 4096:
-    return (false, TransposedFile(),
-      path & " declares " & $n & " columns, which cannot be right")
+    return refuse[TransposedFile](path & " declares " & $n & " columns, which cannot be right")
   head = readAt(path, uint64(o), 4)
   schemaLen = int(head.getU32(0))
   if schemaLen <= 0 or int64(o) + 4 + int64(schemaLen) > size:
-    return (false, TransposedFile(), path & " has a truncated schema")
+    return refuse[TransposedFile](path & " has a truncated schema")
   head = readAt(path, uint64(o + 4), schemaLen)
-  result.t.schema = schemaFrom(head, so, path)
+  result.value.schema = schemaFrom(head, so, path)
   o = o + 4 + schemaLen
   head = readAt(path, uint64(o), (n + 1) * directoryEntryBytes)
   if head.len < (n + 1) * directoryEntryBytes:
-    return (false, TransposedFile(), path & " has a truncated directory")
+    return refuse[TransposedFile](path & " has a truncated directory")
   so = 0
   while j <= n:
     e = ColumnRegion()
@@ -206,21 +205,19 @@ proc readTransposed(path: string): tuple[ok: bool, t: TransposedFile,
     e.dense = head[so] != 0'u8; so = so + 1
     e.width = head.getU32(so); so = so + 4
     if e.at + e.len > uint64(size):
-      return (false, TransposedFile(),
-        path & " points past its own end; rebuild it")
+      return refuse[TransposedFile](path & " points past its own end; rebuild it")
     if j == 0:
-      result.t.header = e
+      result.value.header = e
     else:
-      result.t.columns.add e
+      result.value.columns.add e
     j = j + 1
-  if result.t.schema.slots.len != n:
-    return (false, TransposedFile(),
-      path & " has " & $n & " columns and a schema of " &
-      $result.t.schema.slots.len)
+  if result.value.schema.slots.len != n:
+    return refuse[TransposedFile](path & " has " & $n & " columns and a schema of " &
+      $result.value.schema.slots.len)
   result.ok = true
 
-proc openTransposed*(path: string): tuple[ok: bool, t: TransposedFile,
-    err: string] {.role: parser, tag: "db|read|storageIo".} =
+proc openTransposed*(path: string): Answer[TransposedFile] {.
+    role: parser, tag: "db|read|storageIo".} =
   ## path: a transposed file whose DIRECTORY is read -- not its data.
   ##
   ## Every length is checked against the file that is actually there. This
@@ -231,7 +228,7 @@ proc openTransposed*(path: string): tuple[ok: bool, t: TransposedFile,
   try:
     result = readTransposed(path)
   except IOError as exc:
-    result = (false, TransposedFile(), exc.msg)
+    result = refuse[TransposedFile](exc.msg)
 
 proc valueSpan*(t: TransposedFile, slot: int,
     i: uint32): tuple[at: uint64, len: int] {.role: parser,
@@ -356,21 +353,21 @@ proc scanBytes*(t: TransposedFile, slot: int): uint64 {.role: parser, inline,
   result = t.columns[slot].len
 
 proc wantedBytes(t: TransposedFile, field, value: string,
-    slot: int): tuple[ok: bool, want: ByteSeq, err: string] {.role: parser,
+    slot: int): Answer[ByteSeq] {.role: parser,
     tag: "db|read".} =
   ## t/field/value/slot: the exact bytes `value` has in that column --
   ## built as a one-field row and cut out again, so text and numbers are
   ## encoded exactly the way the stored rows encoded them.
   var
     pairs: Table[string, string] = {field: value}.toTable
-    probe: tuple[ok: bool, data: ByteSeq, err: string] =
+    probe: Answer[ByteSeq] =
       buildRow(t.schema, pairs)
     span: tuple[at, len: int] = (0, 0)
   if not probe.ok:
-    return (false, @[], probe.err)
-  span = columnSpan(t.schema, probe.data,
-    fieldOffsets(t.schema, probe.data), slot)
-  result = (true, probe.data[span.at ..< span.at + span.len], "")
+    return refuse[ByteSeq](probe.err)
+  span = columnSpan(t.schema, probe.value,
+    fieldOffsets(t.schema, probe.value), slot)
+  result = answer[ByteSeq](probe.value[span.at ..< span.at + span.len])
 
 proc transposedFind*(t: TransposedFile, field, value: string,
     limit: int = 0): tuple[ok: bool, rows: seq[uint32], read: uint64,
@@ -388,7 +385,7 @@ proc transposedFind*(t: TransposedFile, field, value: string,
   ## assume it.
   var
     slot: int = t.schema.slotIndex(field)
-    wanted: tuple[ok: bool, want: ByteSeq, err: string] = (false, @[], "")
+    wanted: Answer[ByteSeq] = default(Answer[ByteSeq])
     values: seq[ByteSeq] = @[]
     i: int = 0
   if slot < 0:
@@ -399,7 +396,7 @@ proc transposedFind*(t: TransposedFile, field, value: string,
   values = t.transposedColumn(slot)
   result.read = t.scanBytes(slot)
   while i < values.len and (limit <= 0 or result.rows.len < limit):
-    if values[i] == wanted.want:
+    if values[i] == wanted.value:
       result.rows.add uint32(i)
     i = i + 1
   result.ok = true

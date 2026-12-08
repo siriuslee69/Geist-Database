@@ -11,6 +11,7 @@ import runePragmas
 import std/[json, os, strutils, tables, unittest]
 
 import geist/doc
+import protocols/containers/answer
 
 type
   Mode = enum
@@ -346,13 +347,13 @@ suite "converting":
     var
       text: string = """{"a": 1, "b": {"c": "x", "d": [1, 2]},""" &
         """ "e": [[1, 2], [3]], "f": [{"g": true}, {"g": false}], "h": 0.5}"""
-      toml: tuple[ok: bool, text: string, err: string] =
+      toml: Answer[string] =
         convertDoc(text, dfJson, dfToml)
-      back: tuple[ok: bool, text: string, err: string] = (false, "", "")
+      back: Answer[string] = default(Answer[string])
     check toml.ok
-    back = convertDoc(toml.text, dfToml, dfJson)
+    back = convertDoc(toml.value, dfToml, dfJson)
     check back.ok
-    check parseJson(back.text) == parseJson(text)
+    check parseJson(back.value) == parseJson(text)
 
   # {.testKind: tkEdgeCase, covers: "convertDoc, tomlProblem".}
   test "what TOML cannot hold is refused, and named":

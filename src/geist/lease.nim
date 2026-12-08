@@ -34,6 +34,7 @@ import std/[exitprocs, locks, nativesockets, os, strutils, times]
 
 import runePragmas
 import ./durable
+import protocols/containers/answer
 
 const
   leaseName* = ".geist-lock"
@@ -230,8 +231,8 @@ proc breakable(i: LeaseInfo): bool {.role: parser,
   result = (getTime().toUnix() - i.at) > leaseStaleSeconds and
     not processAlive(i.pid)
 
-proc acquireLease*(dir: string): tuple[ok: bool, lease: Lease,
-    err: string] {.role: actor,
+proc acquireLease*(dir: string): Answer[Lease] {.
+    role: actor,
     tag: "db|lifecycle|storageIo|write".} =
   ## dir: store root claimed for writing.
   ##
@@ -246,8 +247,7 @@ proc acquireLease*(dir: string): tuple[ok: bool, lease: Lease,
     createDir(dir)
   root = absolutePath(dir)
   if not claimLocally(root, leasePath(dir), getCurrentProcessId()):
-    return (false, Lease(),
-      "database is already open for writing by this process (pid " &
+    return refuse[Lease]("database is already open for writing by this process (pid " &
       $getCurrentProcessId() & ", another Session on the same store root)")
   existing = readLease(dir)
   # A lock file naming our own pid that the registry does not know is a dead
@@ -255,19 +255,19 @@ proc acquireLease*(dir: string): tuple[ok: bool, lease: Lease,
   if existing.ok and existing.info.pid != getCurrentProcessId() and
       not breakable(existing.info):
     releaseLocally(root)
-    return (false, Lease(), "database is already open for writing: " &
+    return refuse[Lease]("database is already open for writing: " &
       describeLease(existing.info))
-  result.lease.root = root
-  result.lease.path = leasePath(dir)
-  result.lease.info.pid = getCurrentProcessId()
-  result.lease.info.host = getHostName()
-  result.lease.info.at = getTime().toUnix()
-  written = replaceDurable(result.lease.path,
-    encodeLease(result.lease.info))
+  result.value.root = root
+  result.value.path = leasePath(dir)
+  result.value.info.pid = getCurrentProcessId()
+  result.value.info.host = getHostName()
+  result.value.info.at = getTime().toUnix()
+  written = replaceDurable(result.value.path,
+    encodeLease(result.value.info))
   if not written.ok:
     releaseLocally(root)
-    return (false, Lease(), written.err)
-  result.lease.held = true
+    return refuse[Lease](written.err)
+  result.value.held = true
   result.ok = true
 
 proc refreshLease*(S: var Lease) {.role: actor,

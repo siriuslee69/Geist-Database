@@ -131,7 +131,7 @@ suite "hash agility":
     check r.hash.len == fullDigestBytes
     var got = store.getSidecar(r)
     check got.ok
-    check got.data == payload
+    check got.value == payload
     # The path is derived from the hash, so a corrupted digest cannot even
     # locate a file, let alone pass verification.
     var bad = r

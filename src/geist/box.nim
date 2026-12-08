@@ -47,6 +47,7 @@ import ./crypto/hashwidths
 import ./boxtypes
 import ./boxlog
 import ./boxshelf
+import protocols/containers/answer
 
 export boxtypes, boxshelf
 
@@ -217,16 +218,16 @@ proc labelError(B: BoxFile, data: openArray[uint8], label: string): string {.
     role: sanitizer, tag: "boxes|cryptoBoundary".} =
   ## B/data/label: "" when the label is good for these bytes at this place.
   var
-    n: tuple[ok: bool, note: SidecarNote, err: string] = parseNote(label)
+    n: Answer[SidecarNote] = parseNote(label)
   if not n.ok:
     return "the label cannot be read: " & n.err
-  if noteValue(n.note, "kind") != boxLabelKind or noteValue(n.note, "store") != B.name:
+  if noteValue(n.value, "kind") != boxLabelKind or noteValue(n.value, "store") != B.name:
     return "this label is not for this box"
-  if noteValue(n.note, "prev") != B.chain:
+  if noteValue(n.value, "prev") != B.chain:
     return "stale head: the newest is " & B.chain
-  if not constantTimeEq(n.note.hash, geistHash(hkBlake3, data, fullDigestBytes)):
+  if not constantTimeEq(n.value.hash, geistHash(hkBlake3, data, fullDigestBytes)):
     return "the label is for other data"
-  if trustOf(n.note, B.head.trust) != ntSigned:
+  if trustOf(n.value, B.head.trust) != ntSigned:
     return "the signature does not belong to this box"
   result = ""
 

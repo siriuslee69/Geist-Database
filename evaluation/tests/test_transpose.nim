@@ -51,10 +51,10 @@ suite "a rebuilt row is the row that was stored":
       db.entries, db.generation).ok
     var t = openTransposed(transposedPath(root, "main", db.generation))
     check t.ok
-    check t.t.rowCount == 200'u32
+    check t.value.rowCount == 200'u32
     var i = 0'u32
-    while i < t.t.rowCount:
-      check t.t.transposedRow(i).data == db.entries.rowAt(i).data
+    while i < t.value.rowCount:
+      check t.value.transposedRow(i).data == db.entries.rowAt(i).data
       i = i + 1'u32
     db.close()
 
@@ -73,11 +73,11 @@ suite "a rebuilt row is the row that was stored":
       db.entries, db.generation).ok
     var t = openTransposed(transposedPath(root, "main", db.generation))
     check t.ok
-    for c in t.t.columns:
+    for c in t.value.columns:
       check c.dense
     var i = 0'u32
-    while i < t.t.rowCount:
-      check t.t.transposedRow(i).data == db.entries.rowAt(i).data
+    while i < t.value.rowCount:
+      check t.value.transposedRow(i).data == db.entries.rowAt(i).data
       i = i + 1'u32
     db.close()
 
@@ -101,11 +101,11 @@ suite "a rebuilt row is the row that was stored":
       db.entries, db.generation).ok
     var t = openTransposed(transposedPath(root, "main", db.generation))
     check t.ok
-    for c2 in t.t.columns:
+    for c2 in t.value.columns:
       check not c2.dense           # collapsing takes arithmetic away
     var i = 0'u32
-    while i < t.t.rowCount:
-      check t.t.transposedRow(i).data == db.entries.rowAt(i).data
+    while i < t.value.rowCount:
+      check t.value.transposedRow(i).data == db.entries.rowAt(i).data
       i = i + 1'u32
     db.close()
 
@@ -120,7 +120,7 @@ suite "a rebuilt row is the row that was stored":
       db.entries, db.generation).ok
     var t = openTransposed(transposedPath(root, "main", db.generation))
     check t.ok
-    var back = fromRowBytes[Note](t.t.transposedRow(6'u32).data, t.t.schema)
+    var back = fromRowBytes[Note](t.value.transposedRow(6'u32).data, t.value.schema)
     check back.noteId == 7
     check back.title == "title7"
     check back.tag == "seven"
@@ -139,7 +139,7 @@ suite "a search reads one column":
     discard db.save()
     var view = db.transposedView()
     check view.ok
-    var hit = view.t.transposedFind("title", "title42")
+    var hit = view.value.transposedFind("title", "title42")
     check hit.ok
     check hit.rows == @[41'u32]
     # What the row scan would have said.
@@ -164,7 +164,7 @@ suite "a search reads one column":
     discard db.save()
     var view = db.transposedView()
     check view.ok
-    var hit = view.t.transposedFind("tag", "seven")
+    var hit = view.value.transposedFind("tag", "seven")
     check hit.ok
     check hit.rows.len == 100          # every seventh of 700
     db.close()
@@ -180,7 +180,7 @@ suite "a search reads one column":
     discard db.save()
     var view = db.transposedView()
     check view.ok
-    check view.t.transposedFind("tag", "seven", 3).rows.len == 3
+    check view.value.transposedFind("tag", "seven", 3).rows.len == 3
     db.close()
 
   # {.testKind: tkEdgeCase.}
@@ -194,7 +194,7 @@ suite "a search reads one column":
     discard db.save()
     var view = db.transposedView()
     check view.ok
-    var hit = view.t.transposedFind("nosuchfield", "x")
+    var hit = view.value.transposedFind("nosuchfield", "x")
     check not hit.ok
     check "no column 'nosuchfield'" in hit.err
     db.close()
@@ -217,12 +217,12 @@ suite "a search reads one column":
     var view = db.transposedView()
     check view.ok
     # The old value is still in the column copy...
-    check view.t.transposedFind("title", "title3").rows.len == 1
+    check view.value.transposedFind("title", "title3").rows.len == 1
     # ...but it is not a visible row any more.
-    var stale = view.t.transposedFind("title", "title3").rows[0]
+    var stale = view.value.transposedFind("title", "title3").rows[0]
     check db.visibleIndexOf(stale) < 0
     # And the new one is.
-    var fresh = view.t.transposedFind("title", "changed").rows[0]
+    var fresh = view.value.transposedFind("title", "changed").rows[0]
     check db.visibleIndexOf(fresh) >= 0
     db.close()
 
@@ -359,8 +359,8 @@ suite "configuration refuses what it cannot do":
     writeFile(dir / "config.toml", "[runtime.storage]\ntranspose = \"onSave\"\n")
     var good = loadGeistDefaults(dir / "config.toml")
     check good.ok
-    check good.defaults.transpose == "onSave"
-    check applyDefaults(appConfig(), good.defaults).transpose == tmOnSave
+    check good.value.transpose == "onSave"
+    check applyDefaults(appConfig(), good.value).transpose == tmOnSave
     writeFile(dir / "config.toml", "[runtime.storage]\ntranspose = \"onsave\"\n")
     var bad = loadGeistDefaults(dir / "config.toml")
     check not bad.ok
@@ -375,7 +375,7 @@ suite "configuration refuses what it cannot do":
     check loaded.ok
     var c = appConfig()
     c.transpose = tmManual
-    check applyDefaults(c, loaded.defaults).transpose == tmManual
+    check applyDefaults(c, loaded.value).transpose == tmManual
 
 suite "a damaged copy is refused":
 

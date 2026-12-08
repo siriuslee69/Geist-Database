@@ -22,6 +22,7 @@ import ./crypto/batch
 import ./crypto/column
 import ./transpose
 import ./sessionopen
+import protocols/containers/answer
 
 export sessionopen
 
@@ -260,8 +261,8 @@ proc nextIdFor*(S: var Session): RowId {.role: actor,
   ## so asking twice without storing gives the same answer.
   result = S.nextRowId()
 
-proc compact*(S: var Session): tuple[ok: bool, removed: uint32,
-    err: string] {.role: orchestrator, tag: "appApi|db|orchestrator|storageIo|write".} =
+proc compact*(S: var Session): Answer[uint32] {.
+    role: orchestrator, tag: "appApi|db|orchestrator|storageIo|write".} =
   ## S: session whose log is rewritten to hold only what is visible.
   ##
   ##   before  id1 v1 | id2 v1 | id1 v2 | id3 v1 | id3 tombstone
@@ -280,10 +281,9 @@ proc compact*(S: var Session): tuple[ok: bool, removed: uint32,
     keep: RowId = 0'u64
     before: uint32 = 0'u32
   if S.readOnly:
-    return (false, 0'u32, S.writeRefusal())
+    return refuse[uint32](S.writeRefusal())
   if not S.hasIdentity():
-    return (false, 0'u32,
-      "compaction needs row identity: without it every row is live and " &
+    return refuse[uint32]("compaction needs row identity: without it every row is live and " &
       "there is nothing superseded to reclaim")
   before = S.entries.rowCount
   keep = S.live.nextCounter
@@ -301,7 +301,7 @@ proc compact*(S: var Session): tuple[ok: bool, removed: uint32,
   # be told, and this is the only thing that tells them.
   S.logEpoch = S.logEpoch + 1'u64
   S.dirty = true
-  result.removed = before - S.entries.rowCount
+  result.value = before - S.entries.rowCount
   result.ok = true
 
 proc storageStats*(s: Session): StorageStats {.role: parser,

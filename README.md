@@ -1449,7 +1449,7 @@ rule.owner = boSpace
 rule.read = baMembers
 rule.write = baMembers
 
-var S = openShelf("data/boxes", [rule]).shelf
+var S = openShelf("data/boxes", [rule]).value
 discard S.createBox("chat", "c0ffee", "alice")
 discard S.putBoxItem("chat", "c0ffee", "alice", "k1", textBytes("hi"), 0, nowMs)
 echo S.fetchBoxItems("chat", "c0ffee", "alice", 0, 100, nowMs).items.len

@@ -60,6 +60,7 @@ import ./crypto/hashing
 import ./crypto/hashwidths
 import ./boxtypes
 import ./boxframe
+import protocols/containers/answer
 
 export boxframe except putLE, putSized, getLE, getBytes, getSized
 
@@ -395,8 +396,8 @@ proc openBoxFile*(B: BoxFile): tuple[ok: bool, err: string] {.role: orchestrator
     if f != nil: f.close()
     result = (false, e.msg)
 
-proc repairBox*(dir, name: string, atRest: BoxKey): tuple[ok: bool,
-    keptBytes: int64, err: string] {.role: actor, tag: "boxes|appApi|storageIo|write".} =
+proc repairBox*(dir, name: string, atRest: BoxKey): Answer[int64] {.
+    role: actor, tag: "boxes|appApi|storageIo|write".} =
   ## dir/name/atRest: a box that refuses to open. Everything from the
   ## first damaged record on is cut off. An operator's decision: what is cut is
   ## gone, and is reported as `keptBytes` against the old size.
@@ -408,7 +409,7 @@ proc repairBox*(dir, name: string, atRest: BoxKey): tuple[ok: bool,
       frameBytes: int64] = (false, false, brHead, @[], 0'i64)
   try:
     if not open(f, B.logPath(), fmRead):
-      return (false, 0'i64, "cannot read " & B.logPath())
+      return refuse[int64]("cannot read " & B.logPath())
     B.logId = readLogId(f)
     r = readFrameAt(f, at)
     while r.ok:
@@ -418,10 +419,10 @@ proc repairBox*(dir, name: string, atRest: BoxKey): tuple[ok: bool,
     f = nil
     B.size = at
     cutTornTail(B)
-    result = (true, at, "")
+    result = answer(at)
   except CatchableError as e:
     if f != nil: f.close()
-    result = (false, 0'i64, e.msg)
+    result = refuse[int64](e.msg)
 
 proc copyFrame(B: BoxFile, s: BoxSlot, into: File): int64 {.role: dataWriter.} =
   ## B/s/into: the record of one live item copied as it lies. Returns its size.

@@ -29,6 +29,7 @@ import runePragmas
 import ./types
 import ./config
 import ./session
+import protocols/containers/answer
 
 export types
 export config
@@ -152,8 +153,8 @@ proc idAt*[T](C: Collection[T], i: int): RowId {.role: parser,
   ## `pairs` into something that can be changed afterwards.
   result = C.session.idAt(uint32(i))
 
-proc compact*[T](C: var Collection[T]): tuple[ok: bool, removed: uint32,
-    err: string] {.role: orchestrator, tag: "appApi|db|write",
+proc compact*[T](C: var Collection[T]): Answer[uint32] {.
+    role: orchestrator, tag: "appApi|db|write",
     discardable.} =
   ## C: collection whose superseded versions and tombstones are reclaimed.
   ## Nothing visible changes; the file gets smaller.

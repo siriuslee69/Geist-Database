@@ -27,6 +27,7 @@ import ./format
 import ./row
 import ./store
 import ./sidecar
+import protocols/containers/answer
 
 type
   SeekHandle* {.role: truthState, tag: "appApi|db|storageIo|types".} = object
@@ -39,34 +40,34 @@ type
     generation*: uint64
 
 proc openSeek*(path: string,
-    role: ClusterRole = crEntry): tuple[ok: bool, h: SeekHandle,
-    err: string] {.role: dataFetcher,
+    role: ClusterRole = crEntry): Answer[SeekHandle] {.
+        role: dataFetcher,
     tag: "appApi|db|storageIo|read".} =
   ## path: a Geist data file.
   ## role: which cluster to address; crEntry is the application's rows.
   ## Cost is the index (32 B + 80 B per cluster) plus the schema block,
   ## regardless of how many rows the file holds.
   var
-    idx: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    idx: Answer[GeistFile] =
+      default(Answer[GeistFile])
     at: int = -1
     sch: tuple[s: Schema, schemaBytes: int] = (default(Schema), 0)
   idx = readIndex(path)
   if not idx.ok:
-    return (false, SeekHandle(), idx.err)
-  at = idx.f.findIndex(role)
+    return refuse[SeekHandle](idx.err)
+  at = idx.value.findIndex(role)
   if at < 0:
-    return (false, SeekHandle(), "no " & $role & " cluster in " & path)
+    return refuse[SeekHandle]("no " & $role & " cluster in " & path)
   try:
-    sch = readSchemaOf(path, idx.f.index[at])
+    sch = readSchemaOf(path, idx.value.index[at])
   except IOError as exc:
     # A damaged schema block is an answer, like a missing cluster is.
-    return (false, SeekHandle(), exc.msg)
-  result.h.path = path
-  result.h.entry = idx.f.index[at]
-  result.h.schema = sch.s
-  result.h.schemaBytes = sch.schemaBytes
-  result.h.generation = idx.f.header.generation
+    return refuse[SeekHandle](exc.msg)
+  result.value.path = path
+  result.value.entry = idx.value.index[at]
+  result.value.schema = sch.s
+  result.value.schemaBytes = sch.schemaBytes
+  result.value.generation = idx.value.header.generation
   result.ok = true
 
 proc rowCount*(h: SeekHandle): uint32 {.role: parser, inline,
@@ -288,23 +289,23 @@ proc indexCostBytes*(path: string): int {.role: parser,
   ## path: file whose index size is reported, for callers deciding whether
   ## to hold a handle open. Independent of row count by construction.
   var
-    idx: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    idx: Answer[GeistFile] =
+      default(Answer[GeistFile])
   idx = readIndex(path)
   if not idx.ok:
     return 0
-  result = idx.f.indexBytes
+  result = idx.value.indexBytes
 
 proc fileGeneration*(path: string): uint64 {.role: parser,
     tag: "appApi|db|read".} =
   ## path: file whose generation is read from the header alone. A cheap way
   ## for a holder of a `SeekHandle` to notice its handle went stale.
   var
-    idx: tuple[ok: bool, f: GeistFile, err: string] =
-      (false, default(GeistFile), "")
+    idx: Answer[GeistFile] =
+      default(Answer[GeistFile])
   idx = readIndex(path)
   if idx.ok:
-    result = idx.f.header.generation
+    result = idx.value.header.generation
 
 proc isStale*(h: SeekHandle): bool {.role: parser,
     tag: "appApi|db|read".} =
@@ -314,4 +315,4 @@ proc isStale*(h: SeekHandle): bool {.role: parser,
   if not fileExists(h.path):
     return true
   result = fileGeneration(h.path) != h.generation or
-    readIndex(h.path).f.index.len == 0
+    readIndex(h.path).value.index.len == 0

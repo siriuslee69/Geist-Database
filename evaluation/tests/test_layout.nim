@@ -23,22 +23,22 @@ suite "where the folder is":
   test "an explicit base wins and is marked explicit":
     var h = openHome("/tmp/somewhere", nrClient)
     check h.ok
-    check h.home.base == "/tmp/somewhere"
-    check h.home.explicit
+    check h.value.base == "/tmp/somewhere"
+    check h.value.explicit
 
   # {.testKind: tkEdgeCase.}
   test "a relative base is made absolute, so a chdir cannot move a store":
     var h = openHome("relative/place", nrClient)
     check h.ok
-    check h.home.base.isAbsolute()
+    check h.value.base.isAbsolute()
 
   # {.testKind: tkEdgeCase.}
   test "the environment is used when nothing was passed":
     putEnv(geistHomeEnv, "/tmp/from-the-env")
     var h = openHome("", nrClient)
     check h.ok
-    check h.home.base == "/tmp/from-the-env"
-    check h.home.explicit
+    check h.value.base == "/tmp/from-the-env"
+    check h.value.explicit
     delEnv(geistHomeEnv)
 
   # {.testKind: tkUnit.}
@@ -46,8 +46,8 @@ suite "where the folder is":
     delEnv(geistHomeEnv)
     var h = openHome("", nrClient)
     check h.ok
-    check not h.home.explicit
-    check h.home.base.len > 0
+    check not h.value.explicit
+    check h.value.base.len > 0
 
   # {.testKind: tkUnit.}
   test "a server and a client default to different places":
@@ -67,7 +67,7 @@ suite "the storage subdirectories":
   setup:
     var
       p = scratch("tree")
-      h = openHome(p, nrClient).home
+      h = openHome(p, nrClient).value
 
   # {.testKind: tkUnit.}
   test "are all under the one base":
@@ -97,7 +97,7 @@ suite "the storage subdirectories":
 suite "named files":
 
   setup:
-    var h = openHome(scratch("named"), nrClient).home
+    var h = openHome(scratch("named"), nrClient).value
 
   # {.testKind: tkEdgeCase.}
   test "a config gets .toml when the caller did not write it":
@@ -114,7 +114,7 @@ suite "what an operator is shown":
   # {.testKind: tkEdgeCase.}
   test "the tree, with what is missing marked":
     var
-      h = openHome(scratch("described"), nrClient).home
+      h = openHome(scratch("described"), nrClient).value
       before = h.describeHome()
     check "-- missing" in before
     check h.ensureHome().ok
@@ -125,7 +125,7 @@ suite "what an operator is shown":
 
   # {.testKind: tkUnit.}
   test "and the apps that have stored something":
-    var h = openHome(scratch("described2"), nrClient).home
+    var h = openHome(scratch("described2"), nrClient).value
     check h.ensureHome().ok
     createDir(h.appDir("fjord"))
     createDir(h.appDir("eris", "games"))
@@ -136,8 +136,8 @@ suite "what an operator is shown":
 
   # {.testKind: tkUnit.}
   test "an explicit base says so, and a default says which role":
-    var h = openHome(scratch("d3"), nrServer).home
+    var h = openHome(scratch("d3"), nrServer).value
     check "(explicit)" in h.describeHome()
     delEnv(geistHomeEnv)
-    var d = openHome("", nrServer).home
+    var d = openHome("", nrServer).value
     check "a server" in d.describeHome()

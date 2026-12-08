@@ -178,7 +178,7 @@ suite "compaction":
     check db.entryCount() == 2'u32
     var done = db.compact()
     check done.ok
-    check done.removed == 4'u32
+    check done.value == 4'u32
     check db.logCount() == 2'u32
     check db.entryCount() == 2'u32
     check byId[Note](db, ids[0]).value.title == "a3"
@@ -237,8 +237,8 @@ suite "databases without identity":
     db.close()
     var h = openSeek(path)
     check h.ok
-    check h.h.isDenseHandle()
-    check h.h.entry.rowBytes == 16'u32     # two columns, no reserved pair
+    check h.value.isDenseHandle()
+    check h.value.entry.rowBytes == 16'u32     # two columns, no reserved pair
     removeDir(root)
 
 suite "the schema-driven path":
@@ -249,12 +249,12 @@ suite "the schema-driven path":
       spec = parseSchemaSpec("Note", "id:int,title:text")
     check spec.ok
     var
-      db = openSessionWithSchema(root, "main", spec.s, appConfig())
+      db = openSessionWithSchema(root, "main", spec.value, appConfig())
       id = db.nextIdFor()
       built = buildRow(db.entries.schema,
         {"id": "1", "title": "hello"}.toTable, db.sidecarStore, id)
     check built.ok
-    check db.putRow(Row(data: built.data)) == id
+    check db.putRow(Row(data: built.value)) == id
     check db.entryCount() == 1'u32
     check db.idAt(0'u32) == id
     # A row offered without an id on an identified database is refused
@@ -263,7 +263,7 @@ suite "the schema-driven path":
       {"id": "2", "title": "anon"}.toTable, db.sidecarStore)
     check anon.ok
     expect ValueError:
-      discard db.putRow(Row(data: anon.data))
+      discard db.putRow(Row(data: anon.value))
     db.close()
 
   # {.testKind: tkEdgeCase.}

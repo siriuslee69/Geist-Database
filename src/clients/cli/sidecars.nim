@@ -23,6 +23,7 @@ import ../../geist/storage
 import ../../geist/textfile
 import ../../geist/track
 import ./common
+import protocols/containers/answer
 
 const
   trackedColumns*: array[4, string] = ["name", "path", "size", "file"]
@@ -51,10 +52,10 @@ proc cmdTrack*(o: Options) {.role: orchestrator,
     target: string = ""
     lacking: seq[string] = @[]
     tracked: seq[TrackedFile] = @[]
-    one: tuple[ok: bool, t: TrackedFile, err: string] = (false, TrackedFile(), "")
-    got: tuple[ok: bool, tracked: seq[TrackedFile], err: string] = (false, @[], "")
+    one: Answer[TrackedFile] = default(Answer[TrackedFile])
+    got: Answer[seq[TrackedFile]] = default(Answer[seq[TrackedFile]])
     id: RowId = 0'u64
-    built: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+    built: Answer[ByteSeq] = default(Answer[ByteSeq])
     count: int = 0
   if o.args.len == 0:
     fail("track needs a file or a folder: geist --path <db> track <file|folder>")
@@ -70,18 +71,18 @@ proc cmdTrack*(o: Options) {.role: orchestrator,
       got = trackFolder(db.sidecarStore, target, not o.top, o.suffix)
       if not got.ok:
         fail(got.err)
-      tracked = got.tracked
+      tracked = got.value
     else:
       one = trackFile(db.sidecarStore, target)
       if not one.ok:
         fail(one.err)
-      tracked = @[one.t]
+      tracked = @[one.value]
     for t in tracked:
       id = db.nextIdFor()
       built = buildRow(db.entries.schema, rowFor(t), db.sidecarStore, id)
       if not built.ok:
         fail(built.err)
-      discard db.putRow(Row(data: built.data))
+      discard db.putRow(Row(data: built.value))
       count = count + 1
   echo "tracked ", count, " file(s) from ", target, "; none of them was written"
 

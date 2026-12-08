@@ -17,6 +17,7 @@ import std/[strutils, tables]
 import runePragmas
 import ./types
 import ./crypto/hashing
+import protocols/containers/answer
 
 proc hexText*(A: openArray[uint8]): string {.role: helper, tag: "formatting|read".} =
   ## A: bytes rendered as lowercase hex.
@@ -44,8 +45,8 @@ proc renderFile*(pairs: seq[tuple[key, value: string]]): string {.
     body.add p.key & " = " & p.value & "\n"
   result = body & "digest = " & digestOf(body) & "\n"
 
-proc parseKeyFile*(text: string): tuple[ok: bool, pairs: Table[string, string],
-    err: string] {.role: parser, tag: "formatting|read".} =
+proc parseKeyFile*(text: string): Answer[Table[string, string]] {.
+    role: parser, tag: "formatting|read".} =
   ## text: a folder or params file. The digest must be the last line and must
   ## match the lines above it. Returns the key/value pairs, or why not.
   var
@@ -56,7 +57,7 @@ proc parseKeyFile*(text: string): tuple[ok: bool, pairs: Table[string, string],
     eq: int = -1
     key: string = ""
     value: string = ""
-  result.pairs = initTable[string, string]()
+  result.value = initTable[string, string]()
   while lines.len > 0 and lines[^1].strip().len == 0:
     lines.setLen(lines.len - 1)
   if lines.len == 0:
@@ -81,7 +82,7 @@ proc parseKeyFile*(text: string): tuple[ok: bool, pairs: Table[string, string],
       return
     key = line[0 ..< eq].strip()
     value = line[eq + 3 .. ^1].strip().strip(chars = {'"'})
-    result.pairs[key] = value
+    result.value[key] = value
   result.ok = true
 
 

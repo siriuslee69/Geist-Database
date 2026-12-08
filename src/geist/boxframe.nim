@@ -13,6 +13,7 @@ import ./trust
 import ./crypto/hashing
 import ./crypto/hashwidths
 import ./boxtypes
+import protocols/containers/answer
 
 const
   boxCheckBytes* = 16
@@ -168,9 +169,9 @@ proc decodeItem*(A: openArray[uint8]): BoxItemParts {.role: parser,
 proc labelHead*(label: string): string {.role: helper, tag: "boxes|cryptoBoundary".} =
   ## label: a signed label -> what the next label must name as `prev`.
   var
-    n: tuple[ok: bool, note: SidecarNote, err: string] = parseNote(label)
+    n: Answer[SidecarNote] = parseNote(label)
   if n.ok:
-    result = hexText(geistHash(hkBlake3, textBytes(noteSignedText(n.note.fields)),
+    result = hexText(geistHash(hkBlake3, textBytes(noteSignedText(n.value.fields)),
       fullDigestBytes))
 
 proc frameOf*(kind: BoxRecordKind, body: openArray[uint8]): ByteSeq {.

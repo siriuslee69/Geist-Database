@@ -28,6 +28,7 @@ import ./types
 import ./lease
 import ./boxtypes
 import ./boxlog
+import protocols/containers/answer
 
 const
   boxDefaultMaxOpen* = 512
@@ -110,27 +111,27 @@ proc scanUsage(S: BoxShelf) {.role: truthBuilder, tag: "boxes|storageIo|read".} 
 
 proc openShelf*(root: string, rules: openArray[BoxRule],
     limits: BoxLimits = BoxLimits(), atRest: BoxKey = nil,
-    maxOpen: int = boxDefaultMaxOpen): tuple[ok: bool, shelf: BoxShelf, err: string] {.
+    maxOpen: int = boxDefaultMaxOpen): Answer[BoxShelf] {.
     role: orchestrator, tag: "boxes|appApi|storageIo".} =
   ## root: the folder. rules: every kind served. limits: per owner.
   ## atRest: Def. 1, nil for none. maxOpen: how many boxes stay in memory.
   ## Refused when another program holds this folder.
   var
-    got: tuple[ok: bool, lease: Lease, err: string] = (false, Lease(), "")
+    got: Answer[Lease] = default(Answer[Lease])
     S: BoxShelf = nil
   try:
     createDir(root)
     got = acquireLease(root)
     if not got.ok:
-      return (false, nil, got.err)
+      return refuse[BoxShelf](got.err)
     S = BoxShelf(root: root, rules: @rules, limits: limits, atRest: atRest,
-      lease: got.lease, maxOpen: max(1, maxOpen),
+      lease: got.value, maxOpen: max(1, maxOpen),
       open: initTable[string, BoxFile](), usage: initTable[string, BoxUsage](),
       counters: initTable[string, uint64]())
     S.scanUsage()
-    result = (true, S, "")
+    result = answer(S)
   except CatchableError as e:
-    result = (false, nil, e.msg)
+    result = refuse[BoxShelf](e.msg)
 
 proc commitBox*(S: BoxShelf, B: BoxFile): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "boxes|storageIo|write".} =

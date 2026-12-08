@@ -23,8 +23,8 @@ proc scratch(name: string): GeistHome {.role: helper.} =
   removeDir(p)
   var opened = openHome(p, nrServer)
   doAssert opened.ok, opened.err
-  doAssert opened.home.ensureHome().ok
-  result = opened.home
+  doAssert opened.value.ensureHome().ok
+  result = opened.value
 
 suite "accounts":
 

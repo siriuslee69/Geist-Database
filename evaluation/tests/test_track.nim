@@ -17,6 +17,7 @@ import geist/search
 import geist/track
 import geist/sidecar
 import null_query_apis as nq
+import protocols/containers/answer
 
 type
   Tracked = object
@@ -44,7 +45,7 @@ suite "a tracked file":
       src = getTempDir() / "geist_track_src"
       file = src / "needle.txt"
       db: Session = default(Session)
-      tracked: tuple[ok: bool, t: TrackedFile, err: string] = (false, TrackedFile(), "")
+      tracked: Answer[TrackedFile] = default(Answer[TrackedFile])
     removeDir(src)
     createDir(src)
     writeFile(file, "x".repeat(60) & " needle")
@@ -56,16 +57,16 @@ suite "a tracked file":
     db = openGeist[Tracked](dbDir, trackConfig(), "")
     tracked = trackFile(db.sidecarStore, file)
     check tracked.ok
-    discard db.put(Tracked(id: 1, file: tracked.t.file, label: "needle"))
+    discard db.put(Tracked(id: 1, file: tracked.value.file, label: "needle"))
     check db.save().ok
-    var got = getSidecar(db.sidecarStore, tracked.t.file)
+    var got = getSidecar(db.sidecarStore, tracked.value.file)
     check got.ok
-    check cast[string](got.data) == content
+    check cast[string](got.value) == content
     var
       q = nq.initNullQuery(@[nq.parsePredicateSpec("file:contains=needle").p])
       found = searchStore(dbDir, q)
     check found.ok
-    check found.res.hits.len == 1
+    check found.value.hits.len == 1
     check getLastModificationTime(file) == before
     check readFile(file) == content
     db.close()
@@ -87,11 +88,11 @@ suite "a tracked file":
     var tracked = trackFile(db.sidecarStore, file)
     check tracked.ok
     writeFile(file, "b".repeat(40))
-    var changed = getSidecar(db.sidecarStore, tracked.t.file)
+    var changed = getSidecar(db.sidecarStore, tracked.value.file)
     check not changed.ok
     check changed.err.contains("failed hash verification")
     removeFile(file)
-    var gone = getSidecar(db.sidecarStore, tracked.t.file)
+    var gone = getSidecar(db.sidecarStore, tracked.value.file)
     check not gone.ok
     check gone.err.contains("tracked file is missing")
     db.close()
@@ -114,18 +115,18 @@ suite "a tracked folder":
       topOnly = trackFolder(db.sidecarStore, tree, false)
       texts = trackFolder(db.sidecarStore, tree, true, ".txt")
     check everything.ok
-    check everything.tracked.len == 3
-    check topOnly.tracked.len == 2
-    check texts.tracked.len == 2
+    check everything.value.len == 3
+    check topOnly.value.len == 2
+    check texts.value.len == 2
     var names: seq[string] = @[]
-    for t in everything.tracked:
+    for t in everything.value:
       names.add t.name
     check "sub/c.txt" in names
     var stored = trackFolderInto[Tracked](db, tree,
       proc (t: TrackedFile): Tracked = Tracked(id: 0, file: t.file, label: t.name),
       true, ".txt")
     check stored.ok
-    check stored.ids.len == 2
+    check stored.value.len == 2
     check db.save().ok
     db.close()
     removeDir(dbDir)
@@ -147,14 +148,14 @@ suite "the sweep":
     db = openGeist[Tracked](dbDir, trackConfig(), "")
     var tracked = trackFile(db.sidecarStore, file)
     check tracked.ok
-    discard db.put(Tracked(id: 1, file: tracked.t.file, label: "kept"))
+    discard db.put(Tracked(id: 1, file: tracked.value.file, label: "kept"))
     check db.save().ok
     var swept = db.sweepSidecar()
     check swept.ok
     check swept.removed == 0
-    check fileExists(locatorPathOf(db.sidecarStore, tracked.t.file.hash))
+    check fileExists(locatorPathOf(db.sidecarStore, tracked.value.file.hash))
     check readFile(file) == "keep me"
-    check getSidecar(db.sidecarStore, tracked.t.file).ok
+    check getSidecar(db.sidecarStore, tracked.value.file).ok
     db.close()
     removeDir(dbDir)
     removeDir(src)

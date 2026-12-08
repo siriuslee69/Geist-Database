@@ -86,10 +86,10 @@ suite "the live view":
       q = nq.initNullQuery(@[nq.parsePredicateSpec("title:prefix=note").p])
       found = searchStore(dir, q)
     check found.ok
-    check found.res.hits.len == 2
-    check nq.valueText(found.res.hits[0].obj.fieldOf("title").value) == "note-0-edited"
-    check nq.valueText(found.res.hits[1].obj.fieldOf("title").value) == "note-2"
-    check not found.res.hits[0].obj.fieldOf("__rowId").found
+    check found.value.hits.len == 2
+    check nq.valueText(found.value.hits[0].obj.fieldOf("title").value) == "note-0-edited"
+    check nq.valueText(found.value.hits[1].obj.fieldOf("title").value) == "note-2"
+    check not found.value.hits[0].obj.fieldOf("__rowId").found
     var
       typed = typedSeekSource[Note](liveDataPath(dir, storeBaseName))
     check typed.ok
@@ -129,8 +129,8 @@ suite "searchStore":
       ringed = searchStore(dir, q, capacity = 4)
     check whole.ok
     check ringed.ok
-    check whole.res.hits.len == 60
-    check numbersOf(ringed.res) == numbersOf(whole.res)
+    check whole.value.hits.len == 60
+    check numbersOf(ringed.value) == numbersOf(whole.value)
     removeDir(dir)
 
   # {.testKind: tkEdgeCase, covers: "openStore".}
@@ -217,9 +217,9 @@ suite "sidecars":
       q = nq.initNullQuery(@[nq.parsePredicateSpec("title:contains=needle").p])
       found = searchStore(dir, q)
     check found.ok
-    check found.res.hits.len == 1
-    if found.res.hits.len == 1:
-      check nq.valueText(found.res.hits[0].obj.fieldOf("title").value).endsWith("needle")
+    check found.value.hits.len == 1
+    if found.value.hits.len == 1:
+      check nq.valueText(found.value.hits[0].obj.fieldOf("title").value).endsWith("needle")
     var
       typed = typedSeekSource[Note](liveDataPath(dir, storeBaseName))
     check typed.ok
@@ -238,10 +238,10 @@ suite "sidecars":
       never = searchStore(dir, needle, follow = fsNever)
       rows = searchStore(dir, everything, follow = fsNever)
     check never.ok
-    check never.res.hits.len == 0
-    check rows.res.hits.len == 2
-    if rows.res.hits.len == 2:
-      check nq.valueText(rows.res.hits[1].obj.fieldOf("title").value).startsWith("<sidecar ")
+    check never.value.hits.len == 0
+    check rows.value.hits.len == 2
+    if rows.value.hits.len == 2:
+      check nq.valueText(rows.value.hits[1].obj.fieldOf("title").value).startsWith("<sidecar ")
     removeDir(dir)
 
   # {.testKind: tkRegression, covers: "searchStore|rowObjectFollowing".}
@@ -253,12 +253,12 @@ suite "sidecars":
       byId = nq.initNullQuery(@[nq.parsePredicateSpec("id:range=0..1").p])
       named = searchStore(dir, byId)
       always = searchStore(dir, byId, follow = fsAlways)
-    check named.res.hits.len == 2
-    check always.res.hits.len == 2
-    if named.res.hits.len == 2:
-      check nq.valueText(named.res.hits[1].obj.fieldOf("title").value).startsWith("<sidecar ")
-    if always.res.hits.len == 2:
-      check nq.valueText(always.res.hits[1].obj.fieldOf("title").value).endsWith("needle")
+    check named.value.hits.len == 2
+    check always.value.hits.len == 2
+    if named.value.hits.len == 2:
+      check nq.valueText(named.value.hits[1].obj.fieldOf("title").value).startsWith("<sidecar ")
+    if always.value.hits.len == 2:
+      check nq.valueText(always.value.hits[1].obj.fieldOf("title").value).endsWith("needle")
     removeDir(dir)
 
   # {.testKind: tkEdgeCase, covers: "sidecarValue".}
@@ -277,11 +277,11 @@ suite "sidecars":
       found = searchStore(dir, needle)
       rows = searchStore(dir, everything, follow = fsAlways)
     check found.ok
-    check found.res.hits.len == 0
+    check found.value.hits.len == 0
     check rows.ok
-    check rows.res.hits.len == 2
-    if rows.res.hits.len == 2:
-      check nq.valueText(rows.res.hits[1].obj.fieldOf("title").value).startsWith("<sidecar: ")
+    check rows.value.hits.len == 2
+    if rows.value.hits.len == 2:
+      check nq.valueText(rows.value.hits[1].obj.fieldOf("title").value).startsWith("<sidecar: ")
     removeDir(dir)
 
   # {.testKind: tkEdgeCase, covers: "typedSeekSource".}

@@ -23,19 +23,19 @@ import ./row
 import ./sidecar
 import ./textfile
 import ./crypto/hashwidths
+import protocols/containers/answer
 
-proc slotKindFromName*(s: string): tuple[ok: bool, kind: SlotKind,
-    err: string] {.role: parser, tag: "cli|parsing|read".} =
+proc slotKindFromName*(s: string): Answer[SlotKind] {.
+    role: parser, tag: "cli|parsing|read".} =
   ## s: type word from a schema spec.
   case s.strip().toLowerAscii()
-  of "int", "i", "integer": result = (true, skInt, "")
-  of "float", "f", "double": result = (true, skFloat, "")
-  of "text", "t", "string", "str": result = (true, skText, "")
-  of "bytes", "b", "blob": result = (true, skBytes, "")
-  of "ref", "r", "sidecar": result = (true, skRef, "")
+  of "int", "i", "integer": result = answer(skInt)
+  of "float", "f", "double": result = answer(skFloat)
+  of "text", "t", "string", "str": result = answer(skText)
+  of "bytes", "b", "blob": result = answer(skBytes)
+  of "ref", "r", "sidecar": result = answer(skRef)
   else:
-    result = (false, skNull,
-      "unknown field type '" & s & "'; expected int, float, text, bytes or ref")
+    result = Answer[SlotKind](ok: false, value: skNull, err: "unknown field type '" & s & "'; expected int, float, text, bytes or ref")
 
 proc isVariableSlot*(k: SlotKind): bool {.role: parser, inline,
     tag: "cli|read".} =
@@ -54,8 +54,8 @@ proc slotKindName*(k: SlotKind): string {.role: helper, inline,
   ## k: slot kind rendered for `schema` output and error messages.
   result = slotKindWords[k]
 
-proc parseSchemaSpec*(typeName, spec: string): tuple[ok: bool, s: Schema,
-    err: string] {.role: parser,
+proc parseSchemaSpec*(typeName, spec: string): Answer[Schema] {.
+    role: parser,
     tag: "cli|parsing|read".} =
   ## typeName: label stored with the cluster.
   ## spec: comma-separated `name:type` pairs, e.g. "id:int,title:text".
@@ -64,11 +64,11 @@ proc parseSchemaSpec*(typeName, spec: string): tuple[ok: bool, s: Schema,
   var
     parts: seq[string] = @[]
     bits: seq[string] = @[]
-    kind: tuple[ok: bool, kind: SlotKind, err: string] =
-      (false, default(SlotKind), "")
+    kind: Answer[SlotKind] =
+      default(Answer[SlotKind])
     i: int = 0
     name: string = ""
-  result.s.typeName = if typeName.len > 0: typeName else: "Record"
+  result.value.typeName = if typeName.len > 0: typeName else: "Record"
   parts = spec.split(',')
   while i < parts.len:
     if parts[i].strip().len == 0:
@@ -76,24 +76,23 @@ proc parseSchemaSpec*(typeName, spec: string): tuple[ok: bool, s: Schema,
       continue
     bits = parts[i].split(':')
     if bits.len != 2:
-      return (false, Schema(),
-        "field '" & parts[i].strip() & "' must be written name:type")
+      return refuse[Schema]("field '" & parts[i].strip() & "' must be written name:type")
     name = bits[0].strip()
     if name.len == 0:
-      return (false, Schema(), "a field name must not be empty")
+      return refuse[Schema]("a field name must not be empty")
     # `__` is reserved for the columns Geist adds itself. A caller field by
     # that name would give a schema two columns claiming to be the row id.
     if name.startsWith("__"):
-      return (false, Schema(), "field '" & name &
+      return refuse[Schema]("field '" & name &
         "': names starting with __ are reserved for Geist's own columns (" &
         rowIdColumn & ", " & rowFlagsColumn & ")")
     kind = slotKindFromName(bits[1])
     if not kind.ok:
-      return (false, Schema(), kind.err)
-    result.s.slots.add defaultSlot(result.s.intern(name), kind.kind)
+      return refuse[Schema](kind.err)
+    result.value.slots.add defaultSlot(result.value.intern(name), kind.value)
     i = i + 1
-  if result.s.slots.len == 0:
-    return (false, Schema(), "a schema needs at least one field")
+  if result.value.slots.len == 0:
+    return refuse[Schema]("a schema needs at least one field")
   result.ok = true
 
 proc describeSchema*(s: Schema): string {.role: helper,
@@ -153,20 +152,19 @@ proc renderRow*(s: Schema, A: openArray[uint8]): seq[string] {.role: parser,
     result.add fieldToString(s, A, offsets, i)
     i = i + 1
 
-proc parsePairs*(args: openArray[string]): tuple[ok: bool,
-    values: Table[string, string], err: string] {.role: sanitizer,
+proc parsePairs*(args: openArray[string]): Answer[Table[string, string]] {.
+    role: sanitizer,
     tag: "cli|parsing|read".} =
   ## args: `field=value` arguments from a command line.
   var
     i: int = 0
     at: int = 0
-  result.values = initTable[string, string]()
+  result.value = initTable[string, string]()
   while i < args.len:
     at = args[i].find('=')
     if at <= 0:
-      return (false, result.values,
-        "expected field=value, got '" & args[i] & "'")
-    result.values[args[i][0 ..< at]] = args[i][at + 1 .. ^1]
+      return Answer[Table[string, string]](ok: false, value: result.value, err: "expected field=value, got '" & args[i] & "'")
+    result.value[args[i][0 ..< at]] = args[i][at + 1 .. ^1]
     i = i + 1
   result.ok = true
 
@@ -190,7 +188,7 @@ proc numberBits(k: SlotKind, name, text: string): tuple[bits: uint64,
       (if k == skFloat: "a number" else: "an integer") & ", got '" & text &
       "'"
 
-proc refFromText*(text: string): tuple[ok: bool, data: ByteSeq, err: string] {.
+proc refFromText*(text: string): Answer[ByteSeq] {.
     role: parser, tag: "cli|db|parsing".} =
   ## text: what a reference column takes as text.
   ##
@@ -213,7 +211,7 @@ proc refFromText*(text: string): tuple[ok: bool, data: ByteSeq, err: string] {.
     result.err = "a sidecar reference needs the full " & $(fullDigestBytes * 2) &
       "-digit hash, got '" & text & "'"
     return
-  result.data = encodeRef(Ref(target: rtSidecar, hash: hash))
+  result.value = encodeRef(Ref(target: rtSidecar, hash: hash))
   result.ok = true
 
 proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
@@ -234,7 +232,7 @@ proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
     i: int = 0
     W: RowWriter = initRowWriter(s)
     value: ByteSeq = @[]
-    got: tuple[ok: bool, data: ByteSeq, err: string] = (false, @[], "")
+    got: Answer[ByteSeq] = default(Answer[ByteSeq])
   result = r
   while i < s.slots.len:
     if s.isExternal(r.data, offsets, i):
@@ -260,7 +258,7 @@ proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
         got = store.getSidecar(decodeRef(value))
         if not got.ok:
           return r
-        value = got.data
+        value = got.value
       W.writeColumn(value)
     if W.err.len > 0:
       return r
@@ -269,8 +267,8 @@ proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
 
 proc buildRow*(s: Schema, values: Table[string, string],
     store: SidecarStore = SidecarStore(), id: RowId = 0'u64,
-    flags: uint64 = 0'u64): tuple[ok: bool, data: ByteSeq,
-    err: string] {.role: truthBuilder, tag: "cli|db|write".} =
+    flags: uint64 = 0'u64): Answer[ByteSeq] {.
+        role: truthBuilder, tag: "cli|db|write".} =
   ## s: schema the row must match, including its per-column storage policy.
   ## values: field name -> text. An omitted field keeps its zero value; a
   ##   name not in the schema is an error rather than a silent no-op,
@@ -286,10 +284,10 @@ proc buildRow*(s: Schema, values: Table[string, string],
     name: string = ""
     text: string = ""
     number: tuple[bits: uint64, err: string] = (0'u64, "")
-    reference: tuple[ok: bool, data: ByteSeq, err: string] = (true, @[], "")
+    reference: Answer[ByteSeq] = answer[ByteSeq](@[])
   for key in values.keys:
     if s.slotIndex(key) < 0:
-      return (false, @[], "no field '" & key & "' in schema (" &
+      return refuse[ByteSeq]("no field '" & key & "' in schema (" &
         describeSchema(s) & ")")
   W = initRowWriter(s, store)
   if s.hasIdentityColumns():
@@ -305,19 +303,19 @@ proc buildRow*(s: Schema, values: Table[string, string],
       W.writeU64(number.bits)
     of skRef:
       reference = refFromText(text)
-      W.writeColumn(reference.data)
+      W.writeColumn(reference.value)
     of skText, skBytes, skSealed:
       W.writeColumn(textBytes(text))
     of skNull:
       W.writeColumn(@[])
     if number.err.len > 0:
-      return (false, @[], number.err)
+      return refuse[ByteSeq](number.err)
     if not reference.ok:
-      return (false, @[], "field '" & name & "': " & reference.err)
+      return refuse[ByteSeq]("field '" & name & "': " & reference.err)
     if W.err.len > 0:
-      return (false, @[], W.err)
+      return refuse[ByteSeq](W.err)
     i = i + 1
-  result.data = W.finish()
+  result.value = W.finish()
   result.ok = true
 
 proc matchesText*(s: Schema, A: openArray[uint8], field,

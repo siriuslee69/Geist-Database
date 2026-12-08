@@ -27,6 +27,7 @@ import ./backup
 import ./storage
 import ./crypto/batch
 import ./crypto/hashing
+import protocols/containers/answer
 
 export hashing
 
@@ -687,7 +688,7 @@ proc geistConfigPreset*(name: string): GeistConfig {.role: configurator,
     raise newException(ValueError, "unknown Geist config preset '" & name &
       "'; known: " & knownPresetNames())
 
-proc widthOf(p: ColumnPolicy): tuple[ok: bool, width: uint32, err: string] {.
+proc widthOf(p: ColumnPolicy): Answer[uint32] {.
     role: configurator, tag: "config|db".} =
   ## p: one column's policy -> the width its slot gets.
   ##
@@ -698,18 +699,18 @@ proc widthOf(p: ColumnPolicy): tuple[ok: bool, width: uint32, err: string] {.
   ##   colVariable  0; the row holds a length and the bytes
   case p.column
   of colFixed:
-    result = (true, (if p.width == 0'u32: defaultFixedWidth else: p.width), "")
+    result = answer[uint32]((if p.width == 0'u32: defaultFixedWidth else: p.width))
   of colCapped:
     if p.width < minCappedWidth:
-      return (false, 0'u32, "column '" & p.field & "' is capped at " &
+      return refuse[uint32]("column '" & p.field & "' is capped at " &
         $p.width & " B but a reference needs " & $minCappedWidth &
         " B; widen it or use colVariable")
-    result = (true, p.width, "")
+    result = answer(p.width)
   of colVariable:
-    result = (true, 0'u32, "")
+    result = answer[uint32](0'u32)
 
 proc applyColumnPolicy*(c: GeistConfig,
-    s: Schema): tuple[ok: bool, s: Schema, err: string] {.role: configurator,
+    s: Schema): Answer[Schema] {.role: configurator,
     tag: "appApi|config|db|types".} =
   ## c: configuration naming the columns that want a non-default policy.
   ## s: schema derived from the object type, with per-type defaults.
@@ -720,37 +721,37 @@ proc applyColumnPolicy*(c: GeistConfig,
   var
     i: int = 0
     at: int = -1
-    sized: tuple[ok: bool, width: uint32, err: string] = (false, 0'u32, "")
-  result.s = s
-  result.s.autoCollapse = c.autoCollapse
+    sized: Answer[uint32] = default(Answer[uint32])
+  result.value = s
+  result.value.autoCollapse = c.autoCollapse
   while i < c.columnPolicy.len:
-    at = result.s.slotIndex(c.columnPolicy[i].field)
+    at = result.value.slotIndex(c.columnPolicy[i].field)
     if at < 0:
-      return (false, s, "column policy names '" & c.columnPolicy[i].field &
+      return Answer[Schema](ok: false, value: s, err: "column policy names '" & c.columnPolicy[i].field &
         "', which is not a field of " & s.typeName &
         "; check the spelling, because an unmatched policy would " &
         "otherwise apply to nothing and look like it worked")
     sized = widthOf(c.columnPolicy[i])
     if not sized.ok:
-      return (false, s, sized.err)
-    result.s.slots[at].column = c.columnPolicy[i].column
-    result.s.slots[at].onOverflow = c.columnPolicy[i].onOverflow
-    result.s.slots[at].width = sized.width
+      return Answer[Schema](ok: false, value: s, err: sized.err)
+    result.value.slots[at].column = c.columnPolicy[i].column
+    result.value.slots[at].onOverflow = c.columnPolicy[i].onOverflow
+    result.value.slots[at].width = sized.value
     i = i + 1
   # A capped column too narrow for a reference cannot honour its contract,
   # so it is rejected here rather than at the first oversized write.
   i = 0
-  while i < result.s.slots.len:
-    if result.s.slots[i].column == colCapped and
-        result.s.slots[i].width < minCappedWidth:
-      return (false, s, "column '" &
-        result.s.nameOf(result.s.slots[i].nameId) & "' is capped at " &
-        $result.s.slots[i].width & " B but a reference needs " &
+  while i < result.value.slots.len:
+    if result.value.slots[i].column == colCapped and
+        result.value.slots[i].width < minCappedWidth:
+      return Answer[Schema](ok: false, value: s, err: "column '" &
+        result.value.nameOf(result.value.slots[i].nameId) & "' is capped at " &
+        $result.value.slots[i].width & " B but a reference needs " &
         $minCappedWidth & " B")
-    if result.s.slots[i].column == colFixed and
-        result.s.slots[i].width == 0'u32:
-      return (false, s, "column '" &
-        result.s.nameOf(result.s.slots[i].nameId) & "' is colFixed with " &
+    if result.value.slots[i].column == colFixed and
+        result.value.slots[i].width == 0'u32:
+      return Answer[Schema](ok: false, value: s, err: "column '" &
+        result.value.nameOf(result.value.slots[i].nameId) & "' is colFixed with " &
         "no width")
     i = i + 1
   result.ok = true

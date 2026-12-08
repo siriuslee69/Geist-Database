@@ -23,6 +23,7 @@
 
 import runePragmas
 import ./types
+import protocols/containers/answer
 
 const
   geistMagic* = "GE1ST"
@@ -184,24 +185,24 @@ proc encodeHeader*(h: FileHeader): ByteSeq {.role: encryptor,
   result.putU32(10, h.clusterCount)
   result.putU64(14, h.generation)
 
-proc decodeHeader*(A: openArray[uint8]): tuple[ok: bool, h: FileHeader,
-    err: string] {.role: parser,
+proc decodeHeader*(A: openArray[uint8]): Answer[FileHeader] {.
+    role: parser,
     tag: "codecBoundary|storageIo|read".} =
   ## A: first `headerBytes` bytes of a candidate Geist file.
   var
     i: int = 0
   if A.len < headerBytes:
-    return (false, FileHeader(), "file shorter than a Geist header")
+    return refuse[FileHeader]("file shorter than a Geist header")
   while i < geistMagic.len:
     if A[i] != uint8(geistMagic[i]):
-      return (false, FileHeader(), "not a Geist file: bad magic")
+      return refuse[FileHeader]("not a Geist file: bad magic")
     i = i + 1
-  result.h.version = A.getU16(8)
-  result.h.clusterCount = A.getU32(10)
-  result.h.generation = A.getU64(14)
-  if result.h.version != geistFormatVersion:
-    return (false, result.h, "unsupported Geist format version " &
-      $result.h.version)
+  result.value.version = A.getU16(8)
+  result.value.clusterCount = A.getU32(10)
+  result.value.generation = A.getU64(14)
+  if result.value.version != geistFormatVersion:
+    return Answer[FileHeader](ok: false, value: result.value, err: "unsupported Geist format version " &
+      $result.value.version)
   result.ok = true
 
 proc encodeIndexEntry*(e: IndexEntry): ByteSeq {.role: encryptor,

@@ -9,6 +9,7 @@ import std/[strutils, tables, unittest]
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 type
   Entry = object
@@ -89,8 +90,8 @@ suite "objects":
     var
       key: Secret = newSealKey()
       sealed: SealedBlob = sealObject(sampleEntry(), key, "vault/alice")
-      opened: tuple[ok: bool, value: Entry, err: string] =
-        (false, default(Entry), "")
+      opened: Answer[Entry] =
+        default(Answer[Entry])
     check sealed.ok
     opened = openObject[Entry](sealed.data, key, "vault/alice")
     check opened.ok
@@ -108,8 +109,8 @@ suite "objects":
     var
       key: Secret = newSealKey()
       sealed: SealedBlob = sealObject(sampleEntry(), key)
-      wrong: tuple[ok: bool, value: Other, err: string] =
-        (false, default(Other), "")
+      wrong: Answer[Other] =
+        default(Answer[Other])
     wrong = openObject[Other](sealed.data, key)
     check not wrong.ok
     check wrong.err.contains("site")

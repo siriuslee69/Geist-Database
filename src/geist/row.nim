@@ -46,6 +46,7 @@ import var_invariants
 import ./types
 import ./format
 import ./sidecar
+import protocols/containers/answer
 
 const
   varLengthBytes* = 4
@@ -447,15 +448,15 @@ proc resolve*(s: Schema, A: openArray[uint8], offsets: seq[int], slot: int,
   ## when the capped bit is set. Raises when a payload is missing or fails
   ## verification, because returning short data would corrupt the caller.
   var
-    fetched: tuple[ok: bool, data: ByteSeq, err: string] =
-      (false, default(ByteSeq), "")
+    fetched: Answer[ByteSeq] =
+      default(Answer[ByteSeq])
   result = s.rawAt(A, offsets, slot)
   if not s.isExternal(A, offsets, slot):
     return
   fetched = store.getSidecar(decodeRef(result))
   if not fetched.ok:
     raise newException(IOError, fetched.err)
-  result = fetched.data
+  result = fetched.value
 
 proc u64At*(s: Schema, A: openArray[uint8], offsets: seq[int],
     slot: int): uint64 {.role: parser,

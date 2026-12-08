@@ -36,6 +36,7 @@ import ./format
 import ./crypto/cipher
 import ./crypto/mac
 import ./crypto/batch
+import protocols/containers/answer
 
 const
   manifestName* = "current"
@@ -103,7 +104,7 @@ proc manifestPath*(baseDir: string): string {.role: helper,
   ## baseDir: store root holding the single atomic swap point.
   result = baseDir / manifestName
 
-proc readManifest*(baseDir: string): tuple[ok: bool, n: uint64, err: string] {.
+proc readManifest*(baseDir: string): Answer[uint64] {.
     role: dataFetcher, tag: "keyLifecycle|read|storageIo".} =
   ## baseDir: store root whose live generation number is read.
   var
@@ -111,12 +112,12 @@ proc readManifest*(baseDir: string): tuple[ok: bool, n: uint64, err: string] {.
     raw: string = ""
   p = manifestPath(baseDir)
   if not fileExists(p):
-    return (false, 0'u64, "no generation manifest at " & p)
+    return refuse[uint64]("no generation manifest at " & p)
   raw = readFile(p).strip()
   try:
-    result = (true, parseBiggestUInt(raw).uint64, "")
+    result = answer[uint64](parseBiggestUInt(raw).uint64)
   except ValueError:
-    result = (false, 0'u64, "malformed generation manifest: " & raw)
+    result = refuse[uint64]("malformed generation manifest: " & raw)
 
 proc commitManifest*(baseDir: string, n: uint64): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "keyLifecycle|storageIo|write".} =
@@ -205,9 +206,9 @@ proc liveGeneration*(baseDir: string): uint64 {.role: parser,
   ## One before any file was ever committed, so a fresh directory and a
   ## first-generation database name the same paths.
   var
-    m: tuple[ok: bool, n: uint64, err: string] = (false, 0'u64, "")
+    m: Answer[uint64] = default(Answer[uint64])
   m = readManifest(baseDir)
-  result = if m.ok: m.n else: 1'u64
+  result = if m.ok: m.value else: 1'u64
 
 proc liveDataPath*(baseDir: string, baseName: string = "main"): string {.
     role: parser, tag: "appApi|keyLifecycle|read|storageIo".} =
@@ -313,8 +314,8 @@ proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
     K.sealing.sealedMaster = sealedMasterWith(K.sealing.fileKey, K.sealing.salt, K)
   result = writeDurable(path, encodeKeyFile(K.sealing.salt, K.sealing.fileKey, K))
 
-proc readKeyFile*(path, password: string): tuple[ok: bool, keys: KeySet,
-    err: string] {.role: dataFetcher, tag: "cryptoBoundary|keyLifecycle|read|storageIo".} =
+proc readKeyFile*(path, password: string): Answer[KeySet] {.
+    role: dataFetcher, tag: "cryptoBoundary|keyLifecycle|read|storageIo".} =
   ## path: `<name>.keys` source.
   ## password: credential; a wrong one fails the tag check, not the parse.
   var
@@ -331,13 +332,13 @@ proc readKeyFile*(path, password: string): tuple[ok: bool, keys: KeySet,
     bo: int = 0
     r: KeyRecord = default(KeyRecord)
   if not fileExists(path):
-    return (false, KeySet(), "no key file at " & path)
+    return refuse[KeySet]("no key file at " & path)
   raw = cast[ByteSeq](readFile(path))
   if raw.len < keyFileMagic.len:
-    return (false, KeySet(), "key file is truncated")
+    return refuse[KeySet]("key file is truncated")
   while i < keyFileMagic.len:
     if raw[i] != uint8(keyFileMagic[i]):
-      return (false, KeySet(), "not a Geist key file")
+      return refuse[KeySet]("not a Geist key file")
     i = i + 1
   o = keyFileMagic.len
   n = int(raw.getU32(o)); o = o + 4
@@ -350,11 +351,11 @@ proc readKeyFile*(path, password: string): tuple[ok: bool, keys: KeySet,
   body = raw[o ..< o + n]
   fileKey = deriveFileKey(password, salt)
   if not verifyTag(mkCombined, fileKey, sealedMaster & body, salt, tag):
-    return (false, KeySet(), "key file rejected: wrong password or tampering")
+    return refuse[KeySet]("key file rejected: wrong password or tampering")
   strm = deriveStreamKeys(fileKey, salt)
-  result.keys.master = initSecret(applyKeystream(ckCascade, strm, 0'u64,
+  result.value.master = initSecret(applyKeystream(ckCascade, strm, 0'u64,
     sealedMaster))
-  result.keys.nextKeyRef = body.getU64(0)
+  result.value.nextKeyRef = body.getU64(0)
   n = int(body.getU32(8))
   bo = 12
   i = 0
@@ -365,13 +366,13 @@ proc readKeyFile*(path, password: string): tuple[ok: bool, keys: KeySet,
     r.purpose = body.getU16(bo); bo = bo + 2
     r.createdAt = body.getU64(bo); bo = bo + 8
     r.retiredAt = body.getU64(bo); bo = bo + 8
-    result.keys.records.add r
+    result.value.records.add r
     i = i + 1
   # Remember the Argon2id result: the next save of this key set reuses it.
-  result.keys.sealing.password = password
-  result.keys.sealing.salt = salt
-  result.keys.sealing.sealedMaster = sealedMaster
-  result.keys.sealing.fileKey = move(fileKey)
+  result.value.sealing.password = password
+  result.value.sealing.salt = salt
+  result.value.sealing.sealedMaster = sealedMaster
+  result.value.sealing.fileKey = move(fileKey)
   result.ok = true
 
 ## ----------------------------- ledger -------------------------------
@@ -443,8 +444,8 @@ proc writeLedgerFile*(path: string, L: openArray[Ledger]): tuple[ok: bool,
   buf.addBytes(blake3TyrHash(buf, 32))
   result = writeDurable(path, buf)
 
-proc readLedgerFile*(path: string): tuple[ok: bool, ledgers: seq[Ledger],
-    err: string] {.role: dataFetcher,
+proc readLedgerFile*(path: string): Answer[seq[Ledger]] {.
+    role: dataFetcher,
     tag: "ledger|read|storageIo".} =
   ## path: `<name>.ledger` source; the trailing hash is checked first.
   var
@@ -454,23 +455,23 @@ proc readLedgerFile*(path: string): tuple[ok: bool, ledgers: seq[Ledger],
     i: int = 0
     check: ByteSeq = @[]
   if not fileExists(path):
-    return (false, @[], "no ledger file at " & path)
+    return refuse[seq[Ledger]]("no ledger file at " & path)
   raw = cast[ByteSeq](readFile(path))
   if raw.len < 36:
-    return (false, @[], "ledger file is truncated")
+    return refuse[seq[Ledger]]("ledger file is truncated")
   check = @(blake3TyrHash(raw[0 ..< raw.len - 32], 32))
   while i < 32:
     if check[i] != raw[raw.len - 32 + i]:
-      return (false, @[], "ledger file failed integrity check")
+      return refuse[seq[Ledger]]("ledger file failed integrity check")
     i = i + 1
   if raw.len < ledgerMagic.len + 36 or cast[string](raw[0 ..< ledgerMagic.len]) != ledgerMagic:
-    return (false, @[], "ledger from an older Geist: its batches carry no integrity " &
+    return refuse[seq[Ledger]]("ledger from an older Geist: its batches carry no integrity " &
       "digest or authentication tag, so it is refused. Recreate the store.")
   o = ledgerMagic.len
   n = int(raw.getU32(o)); o = o + 4
   i = 0
   while i < n:
-    result.ledgers.add decodeLedger(raw, o)
+    result.value.add decodeLedger(raw, o)
     i = i + 1
   result.ok = true
 
