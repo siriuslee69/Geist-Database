@@ -304,9 +304,12 @@ proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
   ## masters with the same keystream; the sealed-bytes comparison is what
   ## rules that out.
   var
-    reuse: bool = K.sealing.salt.len > 0 and K.sealing.password == password
+    reuse: bool = K.sealing.salt.len > 0 and constantTimeEq(
+      K.sealing.password.toOpenArrayByte(0, K.sealing.password.high),
+      password.toOpenArrayByte(0, password.high))
   if reuse:
-    reuse = sealedMasterWith(K.sealing.fileKey, K.sealing.salt, K) == K.sealing.sealedMaster
+    reuse = constantTimeEq(sealedMasterWith(K.sealing.fileKey, K.sealing.salt, K),
+      K.sealing.sealedMaster)
   if not reuse:
     K.sealing.password = password
     K.sealing.salt = @(cryptoRandomBytes(16))

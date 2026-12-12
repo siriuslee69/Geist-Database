@@ -118,6 +118,7 @@ proc fieldToString*(s: Schema, A: openArray[uint8], offsets: seq[int],
   if offsets[slot] < 0:
     return ""
   if s.isExternal(A, offsets, slot):
+    # otter: door reread The storage flag selects the reference decoder for this same column.
     return describeRef(decodeRef(s.rawAt(A, offsets, slot)))
   case s.slots[slot].kind
   of skInt:
@@ -214,6 +215,27 @@ proc refFromText*(text: string): Answer[ByteSeq] {.
   result.value = encodeRef(Ref(target: rtSidecar, hash: hash))
   result.ok = true
 
+proc writeWireColumn(W: var RowWriter, A: openArray[uint8], offsets: seq[int],
+    i: int, store: SidecarStore): bool {.role: dataWriter, inline.} =
+  ## W/A/offsets/i/store: copy column i, bringing its sidecar bytes inline.
+  var
+    value: ByteSeq = @[]
+    got: Answer[ByteSeq] = default(Answer[ByteSeq])
+  if offsets[i] < 0:
+    W.writeColumn(@[])
+    return W.err.len == 0
+  if W.schema.slots[i].kind in {skInt, skFloat}:
+    W.writeU64(W.schema.u64At(A, offsets, i))
+    return W.err.len == 0
+  value = W.schema.rawAt(A, offsets, i)
+  if W.schema.isExternal(A, offsets, i):
+    got = store.getSidecar(decodeRef(value))
+    if not got.ok:
+      return false
+    value = move(got.value)
+  W.writeColumn(value)
+  result = W.err.len == 0
+
 proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
     tag: "codecBoundary|sidecar|read".} =
   ## s/r/store: a stored row, as it leaves for a peer. A variable-length value that
@@ -230,39 +252,23 @@ proc wireRow*(s: Schema, r: Row, store: SidecarStore): Row {.role: truthBuilder,
     offsets: seq[int] = fieldOffsets(s, r.data)
     needs: bool = false
     i: int = 0
-    W: RowWriter = initRowWriter(s)
-    value: ByteSeq = @[]
-    got: Answer[ByteSeq] = default(Answer[ByteSeq])
-  result = r
+    W: RowWriter = default(RowWriter)
   while i < s.slots.len:
-    if s.isExternal(r.data, offsets, i):
-      if s.slots[i].column != colVariable:
-        return r
-      needs = true
-    i = i + 1
+    if not s.isExternal(r.data, offsets, i):
+      inc i
+      continue
+    if s.slots[i].column != colVariable:
+      return r
+    needs = true
+    inc i
   if not needs:
     return r
+  W = initRowWriter(s)
   i = 0
-  if s.hasIdentityColumns():
-    W.writeU64(s.u64At(r.data, offsets, 0))
-    W.writeU64(s.u64At(r.data, offsets, 1))
-    i = identityColumnCount
   while i < s.slots.len:
-    if offsets[i] < 0:
-      W.writeColumn(@[])
-    elif s.slots[i].kind in {skInt, skFloat}:
-      W.writeU64(s.u64At(r.data, offsets, i))
-    else:
-      value = s.rawAt(r.data, offsets, i)
-      if s.isExternal(r.data, offsets, i):
-        got = store.getSidecar(decodeRef(value))
-        if not got.ok:
-          return r
-        value = got.value
-      W.writeColumn(value)
-    if W.err.len > 0:
+    if not W.writeWireColumn(r.data, offsets, i, store):
       return r
-    i = i + 1
+    inc i
   result = Row(schemaId: r.schemaId, data: W.finish())
 
 proc buildRow*(s: Schema, values: Table[string, string],

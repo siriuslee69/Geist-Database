@@ -8,3 +8,5 @@ may be imported by: Nebel, the apps
 Geist never learns where a caller sits. The caller says who is asking and hands over
 keys; Geist answers yes or no. Bytes that must come from elsewhere arrive through a
 provider hook (`gSidecarProvider`) or as a log chunk (`boxcopy`).
+
+planned cut: CLI and conversion commands -> a separate Geist tools package if split. Keep schema, row codecs and file policy together here.

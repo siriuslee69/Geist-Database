@@ -3,7 +3,7 @@
 ## ------------------------------------------------------
 ##
 ## Run from the repo root:
-##   nimble exampleQuickstart
+##   nim c -r examples/geist_quickstart.nim
 
 import std/os
 
@@ -14,6 +14,10 @@ type
     noteId: int
     title: string
     body: string
+
+  ExtendedNote = object
+    noteId: int
+    title, body, image: string
 
 when isMainModule:
   var
@@ -40,6 +44,11 @@ when isMainModule:
   echo "find title=second -> ", found
 
   echo "changes since subscribe: ", poll(db, "watcher").len
+  db.close()
+
+  # An appended field reads as its default until the rows are migrated.
+  db = openGeist[ExtendedNote](root, appConfig(), readOnly = true)
+  doAssert find[ExtendedNote](db, "title", "second")[0].image == ""
   db.close()
 
   # observeStore resolves the live generation through the manifest, so it

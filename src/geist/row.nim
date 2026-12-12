@@ -279,6 +279,7 @@ proc writeColumn*(W: var RowWriter, A: openArray[uint8]) {.role: dataWriter,
       W.externalised = W.externalised + 1'u32
     else:
       W.body.addU32(uint32(A.len))
+      # otter: door reread The zero check selects storage policy. Inline values retain their exact bytes.
       W.body.addBytes(A)
   of colFixed:
     written = W.writeFixed(sl, A)
@@ -293,7 +294,7 @@ proc writeU64*(W: var RowWriter, v: uint64) {.role: dataWriter,
   ## the column's declared width.
   var
     sl: Slot = default(Slot)
-    buf: ByteSeq = @[]
+    buf: array[8, uint8] = default(array[8, uint8])
     i: int = 0
     w: int = 0
   if W.cursor >= W.schema.slots.len:
@@ -303,23 +304,15 @@ proc writeU64*(W: var RowWriter, v: uint64) {.role: dataWriter,
   w = if sl.column == colVariable: 8 else: int(sl.width)
   if w > 8:
     w = 8
-  buf = newSeq[uint8](w)
   while i < w:
     buf[i] = uint8((v shr (i * 8)) and 0xFF'u64)
     i = i + 1
-  W.writeColumn(buf)
+  W.writeColumn(buf.toOpenArray(0, w - 1))
 
 proc writeText*(W: var RowWriter, s: string) {.role: dataWriter,
     tag: "codecBoundary|db|write".} =
-  ## W/s: writer and one text value.
-  var
-    t: ByteSeq = @[]
-    i: int = 0
-  t = newSeq[uint8](s.len)
-  while i < s.len:
-    t[i] = uint8(s[i])
-    i = i + 1
-  W.writeColumn(t)
+  ## W/s: the writer consumes the string bytes before returning.
+  W.writeColumn(s.toOpenArrayByte(0, s.high))
 
 proc finish*(W: RowWriter): ByteSeq {.role: truthBuilder,
     tag: "codecBoundary|db|write".} =
@@ -469,6 +462,8 @@ proc u64At*(s: Schema, A: openArray[uint8], offsets: seq[int],
     i: int = 0
   if offsets[slot] < 0:
     return 0'u64
+  if s.slots[slot].column == colFixed and s.slots[slot].width == 8:
+    return A.getU64(offsets[slot])
   raw = s.rawAt(A, offsets, slot)
   while i < raw.len and i < 8:
     result = result or (uint64(raw[i]) shl (i * 8))
@@ -488,64 +483,33 @@ proc textAt*(s: Schema, A: openArray[uint8], offsets: seq[int], slot: int,
     i = i + 1
 
 ## --------------------------- object mapping -------------------------
-##
-## fieldPairs unrolls lexically, so a nested level cannot reuse the outer
-## loop's identifiers. The `...B` twins alternate identifier sets so
-## recursion works at any depth. Same constraint as mapper.nim.
-
-proc packB[T: object](x: T, W: var RowWriter)
 
 proc pack*[T: object](x: T, W: var RowWriter) {.role: dataWriter,
     tag: "codecBoundary|db|write".} =
   ## x: object written in declaration order.
   ## W: writer holding the schema and its storage policy.
-  for fa, va in fieldPairs(x):
+  for va in fields(x):
     when va is Ref:
       W.writeColumn(encodeRef(va))
     elif va is seq[uint8]:
       W.writeColumn(va)
     elif va is string:
       W.writeText(va)
-    elif va is enum:
+    elif va is enum or va is bool:
       W.writeU64(uint64(ord(va)))
     elif va is SomeFloat:
       W.writeU64(cast[uint64](float64(va)))
-    elif va is bool:
-      W.writeU64(uint64(ord(va)))
     elif va is SomeSignedInt:
       W.writeU64(cast[uint64](int64(va)))
     elif va is object:
-      packB(va, W)
+      pack(va, W)
     else:
       W.writeU64(uint64(va))
-
-proc packB[T: object](x: T, W: var RowWriter) {.role: dataWriter,
-    tag: "codecBoundary|db|write".} =
-  ## Alternating twin of `pack`; see the note above.
-  for fb, vb in fieldPairs(x):
-    when vb is Ref:
-      W.writeColumn(encodeRef(vb))
-    elif vb is seq[uint8]:
-      W.writeColumn(vb)
-    elif vb is string:
-      W.writeText(vb)
-    elif vb is enum:
-      W.writeU64(uint64(ord(vb)))
-    elif vb is SomeFloat:
-      W.writeU64(cast[uint64](float64(vb)))
-    elif vb is bool:
-      W.writeU64(uint64(ord(vb)))
-    elif vb is SomeSignedInt:
-      W.writeU64(cast[uint64](int64(vb)))
-    elif vb is object:
-      pack(vb, W)
-    else:
-      W.writeU64(uint64(vb))
 
 type
   RowReader* {.role: truthState, tag: "codecBoundary|db|types".} = object
     ## The read-side counterpart of `RowWriter`: everything an unpack pass
-    ## needs, so the twins below take one parameter instead of five.
+    ## needs, so unpack takes one parameter instead of five.
     schema*: Schema
     data*: ByteSeq
     offsets*: seq[int]
@@ -560,14 +524,15 @@ proc initRowReader*(s: Schema, A: openArray[uint8],
   result.offsets = fieldOffsets(s, A)
   result.store = store
 
-proc unpackB[T: object](x: var T, R: RowReader, i: var int)
-
 proc unpack*[T: object](x: var T, R: RowReader, i: var int) {.role: parser,
     tag: "codecBoundary|db|read".} =
   ## x: object reconstructed in declaration order.
   ## R: reader over one row.
-  ## i: column cursor shared across nesting levels.
-  for fa, va in fieldPairs(x):
+  ## i: column cursor shared across nesting levels. Older rows stop at
+  ## the last stored column. Leave appended fields at their initial values.
+  for va in fields(x):
+    if i >= R.offsets.len:
+      return
     when va is Ref:
       va = decodeRef(R.schema.rawAt(R.data, R.offsets, i)); i = i + 1
     elif va is seq[uint8]:
@@ -585,34 +550,9 @@ proc unpack*[T: object](x: var T, R: RowReader, i: var int) {.role: parser,
       va = type(va)(cast[int64](R.schema.u64At(R.data, R.offsets, i)))
       i = i + 1
     elif va is object:
-      unpackB(va, R, i)
+      unpack(va, R, i)
     else:
       va = type(va)(R.schema.u64At(R.data, R.offsets, i)); i = i + 1
-
-proc unpackB[T: object](x: var T, R: RowReader, i: var int) {.role: parser,
-    tag: "codecBoundary|db|read".} =
-  ## Alternating twin of `unpack`; see the note above.
-  for fb, vb in fieldPairs(x):
-    when vb is Ref:
-      vb = decodeRef(R.schema.rawAt(R.data, R.offsets, i)); i = i + 1
-    elif vb is seq[uint8]:
-      vb = R.schema.resolve(R.data, R.offsets, i, R.store); i = i + 1
-    elif vb is string:
-      vb = R.schema.textAt(R.data, R.offsets, i, R.store); i = i + 1
-    elif vb is enum:
-      vb = type(vb)(R.schema.u64At(R.data, R.offsets, i)); i = i + 1
-    elif vb is SomeFloat:
-      vb = type(vb)(cast[float64](R.schema.u64At(R.data, R.offsets, i)))
-      i = i + 1
-    elif vb is bool:
-      vb = R.schema.u64At(R.data, R.offsets, i) != 0'u64; i = i + 1
-    elif vb is SomeSignedInt:
-      vb = type(vb)(cast[int64](R.schema.u64At(R.data, R.offsets, i)))
-      i = i + 1
-    elif vb is object:
-      unpack(vb, R, i)
-    else:
-      vb = type(vb)(R.schema.u64At(R.data, R.offsets, i)); i = i + 1
 
 proc reservedColumns*(s: Schema): int {.role: parser, inline,
     tag: "codecBoundary|db|read".} =
@@ -664,6 +604,7 @@ proc fromRowBytes*[T: object](A: openArray[uint8], s: Schema,
   ##
   ## The cursor starts past the reserved columns, so T sees exactly the
   ## fields it declared and identity stays invisible to the object model.
+  ## Fields must follow the stored order. Added trailing fields keep their defaults.
   var
     R: RowReader = default(RowReader)
     i: int = 0

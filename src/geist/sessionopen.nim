@@ -632,6 +632,7 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
   if not folderCheck.ok:
     raise newException(IOError, folderCheck.err)
   if folderCheck.fresh and not readOnly:
+    # otter: door reread checkFolder verifies policy at this directory and does not transform its path.
     writeFolderFiles(baseDir, FolderPolicy(read: true, write: true, sidecars: true))
   # The store decides how its own bytes are read: its parameters file wins over
   # the reader's preset. A database made before parameters existed keeps the
@@ -680,12 +681,32 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
       result.writeLease.releaseLease()
     raise
 
+proc checkExtension(S: var Session, expected: Schema) {.role: sanitizer.} =
+  ## S/expected: only trailing additions can use the old positional layout.
+  var
+    start = S.entries.schema.reservedColumns()
+    n = S.entries.schema.slots.len - start
+    i = 0
+    name = ""
+  if n >= expected.slots.len:
+    return
+  while i < n:
+    name = expected.nameOf(expected.slots[i].nameId)
+    if S.entries.schema.nameOf(S.entries.schema.slots[start + i].nameId) != name or
+        S.entries.schema.slots[start + i].kind != expected.slots[i].kind:
+      S.writeLease.releaseLease()
+      raise newException(ValueError, "stored columns differ at '" & name &
+        "'. Only trailing fields can be added without migration")
+    inc i
+
 proc openSession*[T: object](baseDir, baseName: string,
     c: GeistConfig = appConfig(), password: string = "",
     readOnly: bool = false): Session {.
     role: orchestrator, tag: "appApi|db|orchestrator|storageIo".} =
   ## baseDir/baseName/c/password/readOnly: as for `openSessionWithSchema`.
   ## T: object type whose declaration order defines the entry schema.
-  result = openSessionWithSchema(baseDir, baseName, schemaFor[T](), c,
-    password, readOnly)
+  var
+    expected = schemaFor[T]()
+  result = openSessionWithSchema(baseDir, baseName, expected, c, password, readOnly)
+  result.checkExtension(expected)
 

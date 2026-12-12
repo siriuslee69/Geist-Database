@@ -1517,6 +1517,12 @@ network fails that check. Bifrost is not a dependency of this repository.
 
 ## Issue playbook
 
+**Opening older rows.** If the stored fields are an exact prefix of the new
+type, appended fields read with their defaults. The old file keeps its schema.
+To write the wider type, copy the rows into a new collection and verify the
+copy before switching. Inserting a field in the middle when widening fails
+at typed open. Keep existing names, kinds and order. See `examples/geist_quickstart.nim`.
+
 ```text
   problem                                              what to do
   ---------------------------------------------------  ------------------------------------------

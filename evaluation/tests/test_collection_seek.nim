@@ -12,6 +12,17 @@ type
     title*: string
     body*: string
 
+  Extended = object
+    id: int
+    score: float
+    title, body, image: string
+    revision: int
+
+  Inserted = object
+    id: int
+    score: float
+    image, title, body: string
+
   Reading = object
     sensor*: int
     value*: int
@@ -116,6 +127,25 @@ suite "collection: objects in, objects out":
     check notes.find("title", "x").len == 2
     check notes.find("title", "zzz").len == 0
     notes.close()
+    removeDir(root)
+
+  # {.testKind: tkRegression, covers: "find, fromRowBytes", pins: "added fields overran stored slots".}
+  test "an older row keeps its values and defaults appended fields":
+    var
+      root = scratch("geist_t_added_fields")
+      original = openCollection[Note](root, "notes")
+      newer = default(Collection[Extended])
+    original.add Note(id: 5, title: "book", body: "old")
+    original.close()
+    expect ValueError:
+      discard openCollection[Inserted](root, "notes")
+    newer = openCollection[Extended](root, "notes")
+    check not newer.session.readOnly
+    check newer.find("title", "book") == @[Extended(id: 5, title: "book", body: "old")]
+    expect ValueError:
+      newer.add Extended(id: 6, image: "cannot fit")
+    check newer.len == 1
+    newer.close()
     removeDir(root)
 
 suite "seek: partial reads without loading the cluster":

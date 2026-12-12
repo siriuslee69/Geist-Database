@@ -1,4 +1,27 @@
-Commit Message: Answer[T] for every (ok, X, err) tuple (otter fix answers)
+Commit Message: Simplify row mapping and read appended fields safely
+
+## 2026-12-12 Plan
+
+Simplify row mapping and read appended fields safely. Check the existing public calls with regression tests, compare release timings with Otter and review its findings against the source.
+
+## 2026-12-12 Storage review
+
+- Reproduced the added-field crash with a saved collection. Typed opens check
+  the prefix when widening. Appended fields read their defaults. An insertion
+  fails at open and releases the writer lease. The existing exit and retry tests pass.
+- A single recursive routine now handles each of schema derivation, writing and
+  reading. Nested fields, row identity and column policy keep the same layout.
+  Avoided temporary integer and text sequences and deferred wire-row assembly
+  until a sidecar requires it. Key cache comparisons use constantTimeEq.
+- Nim 2.4.0 on Linux. nimble test passed 535 checks (533 before), runExamples
+  and checkModular passed. Otter found 20 sites three or more blocks deep
+  (23 before), 30 layout findings and 189 of 1140 routines outside its test graph.
+  The reported Android lastAnswer reads the shared reply under its lock.
+- Otter compareAlgorithmsStable, release build, four fields (integer, float,
+  two strings), 30,000 calls per sample, 13 samples, median of five paired
+  runs. Reads went from 205 to 179 ns and writes from 334 to 318 ns.
+  These are row timings in memory. The Fylgia pin still needs publication.
+
 
 ## 2026-12-08 Answer[T] replaces the hand-made (ok, X, err) tuples
 

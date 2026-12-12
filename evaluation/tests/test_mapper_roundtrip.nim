@@ -29,6 +29,19 @@ type
     pos*: int
     flag*: bool
 
+  Attachment = object
+    name: string
+    content: seq[byte]
+
+  Details = object
+    file: Attachment
+    count: int
+
+  Envelope = object
+    before: int
+    details: Details
+    after: string
+
   Wide = object
     a*: int
     b*: string
@@ -86,6 +99,17 @@ suite "schema derivation":
     check s.slots[s.slotIndex("payload")].width == uint32(ownFileRefBytes)
 
 suite "row codec":
+
+  # {.testKind: tkRegression, covers: "schemaFor, pack, unpack", pins: "nested column order".}
+  test "three levels share a cursor across sibling fields":
+    var
+      x = Envelope(before: -2, details: Details(file: Attachment(
+        name: "note", content: @[1'u8, 2]), count: 8), after: "last")
+      s = schemaFor[Envelope]()
+      built = toRowBytes(x, s)
+    check s.slotIndex("details.file.content") == 2
+    check built.err == ""
+    check fromRowBytes[Envelope](built.data, s) == x
 
   # {.testKind: tkUnit.}
   test "a full row round-trips":
