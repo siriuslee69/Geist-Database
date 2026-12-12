@@ -1523,6 +1523,26 @@ To write the wider type, copy the rows into a new collection and verify the
 copy before switching. Inserting a field in the middle when widening fails
 at typed open. Keep existing names, kinds and order. See `examples/geist_quickstart.nim`.
 
+
+Open the source and an empty destination as the **new** record type.
+
+```nim
+var
+  source = openCollection[ExtendedNote](root, "main", readOnly = true)
+  target = openCollection[ExtendedNote](root, "wider")
+  copied = source.migrateAppended(target)
+if not copied.ok:
+  raise newException(IOError, copied.err)
+target.close()
+source.close()
+```
+
+This stages the current live rows in memory and saves once. It preserves
+IDs and flags. History, deleted rows and replication cursors stay with the
+original. Use a separate store root for a new replica. Pause writers before
+the final copy, then reopen and verify the destination before switching.
+An encrypted source requires an encrypted destination. Use a fresh target
+after a failed write.
 ```text
   problem                                              what to do
   ---------------------------------------------------  ------------------------------------------

@@ -297,3 +297,32 @@ suite "seek: partial reads without loading the cluster":
     writeFile(bogus, "not a geist file at all, not even close")
     check not openSeek(bogus).ok
     removeFile(bogus)
+
+suite "explicit migration":
+  # {.testKind: tkRegression, covers: "migrateAppended", pins: "live versions retain their IDs".}
+  test "copy just live versions, then write the new fields after reopening":
+    var
+      root = scratch("geist_t_copy_added")
+      before = openCollection[Note](root, "old")
+      kept = before.add(Note(id: 1, title: "early"))
+      gone = before.add(Note(id: 2, title: "deleted"))
+      source, dest: Collection[Extended] = default(Collection[Extended])
+    before[kept] = Note(id: 1, title: "current")
+    check before.delete(gone)
+    before.close()
+    source = openCollection[Extended](root, "old", readOnly = true)
+    dest = openCollection[Extended](root, "new")
+    check source.migrateAppended(dest).ok
+    check not source.migrateAppended(dest).ok
+    dest.close()
+    dest = openCollection[Extended](root, "new")
+    check dest.len == 1 and not dest.contains(gone)
+    check dest.byId(kept).value == Extended(id: 1, title: "current")
+    dest[kept] = Extended(id: 1, title: "changed", image: "new field", revision: 1)
+    dest.close()
+    dest = openCollection[Extended](root, "new")
+    check dest.byId(kept).value.image == "new field"
+    check source.byId(kept).value.title == "current"
+    source.close()
+    dest.close()
+    removeDir(root)

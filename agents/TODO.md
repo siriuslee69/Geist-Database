@@ -23,3 +23,10 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: the nesting counts drop and the storage and keyring suites pass.
   needs: nobody
   plan: isolate the timed read and write passes in speedTestOf first. Review the remaining directory and key checks with their callers.
+
+- [ ] Triage remaining Otter reports and shared helpers.
+  why: 55 public routines, four missing roles and 189 test graph gaps need review.
+  start: otter-gate.sh --force . and dup-check.sh --workspace .
+  done when: each public candidate has a consumer or a decision, missing roles and confirmed test gaps are covered, and equivalent CLI and byte helpers have one owner.
+  needs: nobody
+  plan: check external callers before changing exports. Pin byte fixtures before sharing helpers with Nebel.

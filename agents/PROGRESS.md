@@ -1,4 +1,25 @@
-Commit Message: Simplify row mapping and read appended fields safely
+Commit Message: Migrate live records to a wider collection explicitly
+
+## 2026-12-12 Plan
+
+Migrate live records to a wider collection explicitly. Check the affected tests and Otter reports.
+
+## 2026-12-12 Collection migration
+
+Open both collections as the wider type. migrateAppended checks for a
+fresh writable destination, stages the live rows and saves once. The
+source stays intact and the new records retain their IDs and flags.
+The caller supplies the target storage and encryption configuration.
+History is separate. This does not convert arbitrary column changes.
+
+536 tests passed, including a reopen and a write to the new field.
+runExamples and the updated quickstart passed. Correction to the previous
+entry: the isolated checkModular run failed at the older Rune pin. It now
+passes with Rune-Pragmas 83545f0, the version already used by the workspace.
+Otter flags Session.dirty between appendPacked and save. This transition
+is intentional. A failed save must leave the session dirty for retry,
+and a successful durable save clears it.
+
 
 ## 2026-12-12 Plan
 
@@ -14,7 +35,7 @@ Simplify row mapping and read appended fields safely. Check the existing public 
   Avoided temporary integer and text sequences and deferred wire-row assembly
   until a sidecar requires it. Key cache comparisons use constantTimeEq.
 - Nim 2.4.0 on Linux. nimble test passed 535 checks (533 before), runExamples
-  and checkModular passed. Otter found 20 sites three or more blocks deep
+  passed. The isolated checkModular failure was corrected above. Otter found 20 sites three or more blocks deep
   (23 before), 30 layout findings and 189 of 1140 routines outside its test graph.
   The reported Android lastAnswer reads the shared reply under its lock.
 - Otter compareAlgorithmsStable, release build, four fields (integer, float,

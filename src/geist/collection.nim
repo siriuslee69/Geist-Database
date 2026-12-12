@@ -29,6 +29,7 @@ import runePragmas
 import ./types
 import ./config
 import ./session
+import ./[mapper, row, rowid]
 import protocols/containers/answer
 
 export types
@@ -265,3 +266,43 @@ proc artifacts*[T](C: Collection[T]): seq[string] {.role: parser, inline,
   ## C: the file set that must move together. Copying the data file alone
   ## produces an unrecoverable database when encryption is on.
   result = C.session.artifactSet()
+
+proc migrateAppended*[T: object](source: Collection[T], target: var Collection[T]):
+    tuple[ok: bool, err: string] {.role: orchestrator, tag: "appApi|db|write".} =
+  ## source: open the older collection as T so openSession checks its prefix.
+  ## target: a separate empty collection of T. Copy live rows and their IDs,
+  ## without replicating the source history. Save once after staging all rows.
+  var
+    old = source.schema()
+    fresh = target.schema()
+    expected = schemaFor[T]()
+    staged: seq[Row] = @[]
+  if not target.isWritable() or target.session.logCount() != 0:
+    return (false, "migration needs an empty writable destination")
+  if source.isEncrypted() and not target.isEncrypted():
+    return (false, "an encrypted source needs an encrypted destination")
+  if not old.hasIdentity() or not fresh.hasIdentity() or
+      old.slots.len >= fresh.slots.len or
+      fresh.slots.len != expected.slots.len + identityColumnCount:
+    return (false, "migration requires added columns and row identities")
+  for i, field in expected.slots:
+    var
+      slot = fresh.slots[i + identityColumnCount]
+    if fresh.nameOf(slot.nameId) != expected.nameOf(field.nameId) or slot.kind != field.kind:
+      return (false, "destination schema differs from the requested record type")
+  for i, value in source.pairs:
+    var
+      pos = source.session.livePosition(uint32(i))
+      raw = source.session.rawRowAt(pos)
+      identity = old.identityOf(raw.data)
+      built = toRowBytes(value, fresh, target.session.sidecarStore, identity.id, identity.flags)
+    if built.err.len > 0:
+      return (false, built.err)
+    if built.truncated != 0 or identity.id == 0:
+      return (false, "migration would lose data or row identity")
+    staged.add Row(data: move(built.data))
+  for record in staged:
+    var
+      identity = fresh.identityOf(record.data)
+    discard target.session.appendPacked(record.data, identity.id, identity.flags, ckAdded)
+  result = target.save()

@@ -65,3 +65,14 @@ when isMainModule:
   later = followStore(seen.f, root)
   echo "clusters changed since first observation: ", later.changed
   echo "live file now:                            ", later.path.extractFilename
+
+  # Keep the original and publish the wider layout under a different name.
+  var
+    old = openCollection[ExtendedNote](root, "main", readOnly = true)
+    wider = openCollection[ExtendedNote](root, "wider")
+    copied = old.migrateAppended(wider)
+  doAssert copied.ok, copied.err
+  doAssert wider.ids() == old.ids()
+  wider.add ExtendedNote(noteId: 5, title: "photo", image: "cover.jpg")
+  wider.close()
+  old.close()
