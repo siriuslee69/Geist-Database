@@ -41,8 +41,9 @@ proc setInt*(c: var ClusterBuild, row: uint32, slot: int, v: uint64) {.
 
 proc setVar*(c: var ClusterBuild, o: var Overflow, row: uint32, slot: int,
     A: openArray[uint8]) {.role: truthBuilder.} =
-  var (s, n) = o.push(A)
-  var b = c.rowBase(row) + int(slotAt(slot))
+  var
+    (s, n) = o.push(A)
+    b = c.rowBase(row) + int(slotAt(slot))
   c.rows.putU32(b, s)
   c.rows.putU32(b + 4, n)
 
