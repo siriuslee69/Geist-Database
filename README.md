@@ -1519,6 +1519,10 @@ network fails that check. Bifrost is not a dependency of this repository.
 
 ## Issue playbook
 
+**"(is the disk full?)".** The write did not fit and nothing of it was kept: the file or the box
+is as it was before. Make room and write again; no restart is needed. A box that is mostly dead
+needs room for its live items once more to be rewritten; without it the old log stays as it is.
+
 **Opening older rows.** If the stored fields are an exact prefix of the new
 type, appended fields read with their defaults. The old file keeps its schema.
 To write the wider type, copy the rows into a new collection and verify the

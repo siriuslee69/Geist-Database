@@ -69,6 +69,7 @@ import fylgia_utils
 
 import runePragmas
 import ./docnode
+import ./durable
 
 export docnode
 
@@ -406,12 +407,7 @@ proc convertFile*(source, target: string): tuple[ok: bool, err: string] {.
   converted = convertDoc(text, formatOf(source), formatOf(target))
   if not converted.ok:
     return (false, source & ": " & converted.err)
-  try:
-    writeFile(target & ".new", converted.value)
-    moveFile(target & ".new", target)
-  except CatchableError as exc:
-    return (false, "cannot write " & target & ": " & exc.msg)
-  result = (true, "")
+  result = replaceDurable(target, converted.value)
 
 proc toDocText*[T](x: T, f: DocFormat,
     style: DocStyle = defaultDocStyle()): string {.role: dataWriter,
@@ -546,18 +542,15 @@ proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
   var
     n: JsonNode = toNode(x)
     text: string = ""
-    tmp: string = path & ".new"
   if style.keepUnknown and keep != nil:
     mergeUnknown(keep, n)
   text = renderDoc(n, formatOf(path), style)
   try:
     if path.parentDir().len > 0:
       createDir(path.parentDir())
-    writeFile(tmp, text)
-    moveFile(tmp, path)
+    result = replaceDurable(path, text)
   except CatchableError as exc:
-    return (false, exc.msg)
-  result = (true, "")
+    result = (false, exc.msg)
 
 proc ensureDoc*[T](path: string, fallback: T,
     style: DocStyle = defaultDocStyle()): tuple[value: T, report: DocReport,

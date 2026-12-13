@@ -295,7 +295,7 @@ proc writeKeyFile*(path, password: string, K: KeySet): tuple[ok: bool,
   var
     salt: ByteSeq = @(cryptoRandomBytes(16))
     fileKey: Secret = deriveFileKey(password, salt)
-  result = writeDurable(path, encodeKeyFile(salt, fileKey, K))
+  result = replaceDurable(path, encodeKeyFile(salt, fileKey, K), private = true)
 
 proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
     err: string] {.role: dataWriter, tag: "cryptoBoundary|keyLifecycle|storageIo|write".} =
@@ -322,7 +322,8 @@ proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
     K.sealing.salt = @(cryptoRandomBytes(16))
     K.sealing.fileKey = deriveFileKey(password, K.sealing.salt)
     K.sealing.sealedMaster = sealedMasterWith(K.sealing.fileKey, K.sealing.salt, K)
-  result = writeDurable(path, encodeKeyFile(K.sealing.salt, K.sealing.fileKey, K))
+  result = replaceDurable(path, encodeKeyFile(K.sealing.salt, K.sealing.fileKey, K),
+    private = true)
 
 proc startsWithText(A: ByteSeq, s: string): bool {.role: parser, tag: "read".} =
   ## A/s: whether the first bytes are the mark a kind of file begins with.

@@ -153,34 +153,6 @@ proc applyFrame*(B: BoxFile, kind: BoxRecordKind, body: openArray[uint8],
   of brGone:
     forgetSlot(B, takeText(body, o, 2))
 
-proc syncBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: dataWriter,
-    tag: "boxes|storageIo|write".} =
-  ## B: everything appended so far is on the disk when this returns ok.
-  if not B.dirty:
-    return (true, "")
-  try:
-    flushFile(B.writer)
-    if not syncFile(B.writer):
-      return (false, "fsync failed on " & B.logPath())
-    B.dirty = false
-    result = (true, "")
-  except CatchableError as e:
-    result = (false, e.msg)
-
-proc appendFrame*(B: BoxFile, kind: BoxRecordKind, body: openArray[uint8]) {.
-    role: dataWriter, tag: "boxes|storageIo|write".} =
-  ## B/kind/body: one record added, and what it says taken into memory. Not on
-  ## the disk until `syncBox`. Raises when the disk refuses.
-  var
-    sealed: ByteSeq = sealBody(B, body)
-    A: ByteSeq = frameOf(kind, sealed)
-    at: int64 = B.size
-  if A.len > 0 and B.writer.writeBuffer(addr A[0], A.len) != A.len:
-    raise newException(IOError, "could not write to " & B.logPath())
-  B.size = B.size + int64(A.len)
-  B.dirty = true
-  applyFrame(B, kind, body, at, int64(A.len))
-
 proc readFrameAt*(f: File, at: int64): tuple[ok: bool, torn: bool,
     kind: BoxRecordKind, body: ByteSeq, frameBytes: int64] {.role: dataFetcher,
     tag: "boxes|storageIo|read".} =
@@ -297,27 +269,6 @@ proc makeBoxFile*(dir, name: string, atRest: BoxKey): BoxFile {.
     chain: boxZeroHead, index: initTable[string, BoxSlot](),
     keyOf: initTable[uint64, string](), live: initTable[string, BoxItem]())
 
-proc createBoxFile*(B: BoxFile, H: BoxHead): tuple[ok: bool, err: string] {.
-    role: dataWriter, tag: "boxes|storageIo|write".} =
-  ## B/H: the log made, with its head as the first record, durable.
-  var
-    id: uint64 = newLogId()
-    start: tuple[ok: bool, err: string] = (false, "")
-  try:
-    createDir(B.dir)
-    start = writeDurable(B.logPath(), headerBytes(id))
-    if not start.ok:
-      return start
-    B.logId = id
-    B.size = boxFileHeader
-    openHandles(B)
-    appendFrame(B, brHead, encodeHead(H, 0'u64))
-    result = syncBox(B)
-    if result.ok:
-      result = syncDir(B.dir)
-  except CatchableError as e:
-    result = (false, e.msg)
-
 proc replayFrames(B: BoxFile, f: File): string {.role: truthBuilder.} =
   ## B/f: every record taken into memory; "" or what is damaged. An incomplete
   ## last record is cut off (the file is shortened by `openBoxFile`).
@@ -348,31 +299,13 @@ proc readLogId(f: File): uint64 {.role: parser.} =
   result = takeLE(A, o, 8)
 
 proc cutTornTail(B: BoxFile) {.role: actor.} =
-  ## B: drops whatever lies past the last complete record. The kept part goes to
-  ## a new file that replaces the old in one rename: std/os has no way to shorten
-  ## a file on both systems, and this happens only after a crash.
+  ## B: drops whatever lies past the last complete record.
   var
-    tmp: string = B.logPath() & ".tmp"
-    src: File = nil
-    dst: File = nil
-    left: int64 = B.size
-    n: int = 0
-    A: ByteSeq = newSeq[uint8](1024 * 1024)
-  if getFileSize(B.logPath()) <= B.size:
-    return
-  if not open(src, B.logPath(), fmRead) or not open(dst, tmp, fmWrite):
-    raise newException(IOError, "cannot repair " & B.logPath())
-  while left > 0:
-    n = src.readBuffer(addr A[0], int(min(left, int64(A.len))))
-    if n <= 0 or dst.writeBuffer(addr A[0], n) != n:
-      raise newException(IOError, "cannot repair " & B.logPath())
-    left = left - int64(n)
-  flushFile(dst)
-  discard syncFile(dst)
-  src.close()
-  dst.close()
-  moveFile(tmp, B.logPath())
-  discard syncDir(B.dir)
+    cut: tuple[ok: bool, err: string] = (true, "")
+  if getFileSize(B.logPath()) > B.size:
+    cut = shortenFile(B.logPath(), B.size)
+  if not cut.ok:
+    raise newException(IOError, cut.err)
 
 proc openBoxFile*(B: BoxFile): tuple[ok: bool, err: string] {.role: orchestrator,
     tag: "boxes|storageIo|read".} =
@@ -394,6 +327,79 @@ proc openBoxFile*(B: BoxFile): tuple[ok: bool, err: string] {.role: orchestrator
     result = (true, "")
   except CatchableError as e:
     if f != nil: f.close()
+    result = (false, e.msg)
+
+proc reloadBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: truthBuilder,
+    tag: "boxes|storageIo|read".} =
+  ## B: the box forgotten and read again from its log. The counter stays where it
+  ## was: a number is never given twice. Files waiting to be removed stay: the item
+  ## that was to replace them may not have been written.
+  closeBoxFile(B)
+  B.index = initTable[string, BoxSlot]()
+  B.keyOf = initTable[uint64, string]()
+  B.numbers = @[]
+  B.drop = @[]
+  B.liveBytes = 0
+  B.chain = boxZeroHead
+  B.dirty = false
+  result = openBoxFile(B)
+
+proc reloadNote(B: BoxFile): string {.role: helper.} =
+  ## B: read again after a failed write. "" or why that failed as well.
+  var
+    again: tuple[ok: bool, err: string] = B.reloadBox()
+  if not again.ok:
+    result = "; and it cannot be read again: " & again.err
+
+proc syncBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: dataWriter,
+    tag: "boxes|storageIo|write".} =
+  ## B: everything appended so far is on the disk when this returns ok. When it
+  ## does not, the box is as the disk has it (`reloadBox`): what did not fit is gone
+  ## from memory too, so no later write can lie behind half a record.
+  if not B.dirty:
+    return (true, "")
+  if syncFile(B.writer):
+    B.dirty = false
+    return (true, "")
+  result = (false, "could not write to " & B.logPath() & " (is the disk full?)" & B.reloadNote())
+
+proc appendFrame*(B: BoxFile, kind: BoxRecordKind, body: openArray[uint8]) {.
+    role: dataWriter, tag: "boxes|storageIo|write".} =
+  ## B/kind/body: one record added, and what it says taken into memory. Not on
+  ## the disk until `syncBox`. Raises when the disk refuses; the box is then as the
+  ## disk has it.
+  var
+    sealed: ByteSeq = sealBody(B, body)
+    A: ByteSeq = frameOf(kind, sealed)
+    at: int64 = B.size
+  if B.writer == nil:
+    raise newException(IOError, "the box is closed: " & B.logPath())
+  if not B.writer.appendBytes(A):
+    raise newException(IOError, "could not write to " & B.logPath() &
+      " (is the disk full?)" & B.reloadNote())
+  B.size = B.size + int64(A.len)
+  B.dirty = true
+  applyFrame(B, kind, body, at, int64(A.len))
+
+proc createBoxFile*(B: BoxFile, H: BoxHead): tuple[ok: bool, err: string] {.
+    role: dataWriter, tag: "boxes|storageIo|write".} =
+  ## B/H: the log made, with its head as the first record, durable.
+  var
+    id: uint64 = newLogId()
+    start: tuple[ok: bool, err: string] = (false, "")
+  try:
+    createDir(B.dir)
+    start = writeDurable(B.logPath(), headerBytes(id))
+    if not start.ok:
+      return start
+    B.logId = id
+    B.size = boxFileHeader
+    openHandles(B)
+    appendFrame(B, brHead, encodeHead(H, 0'u64))
+    result = syncBox(B)
+    if result.ok:
+      result = syncDir(B.dir)
+  except CatchableError as e:
     result = (false, e.msg)
 
 proc repairBox*(dir, name: string, atRest: BoxKey): Answer[int64] {.
@@ -430,7 +436,7 @@ proc copyFrame(B: BoxFile, s: BoxSlot, into: File): int64 {.role: dataWriter.} =
     A: ByteSeq = newSeq[uint8](int(s.frameBytes))
   B.reader.setFilePos(s.offset)
   if B.reader.readBuffer(addr A[0], A.len) != A.len or
-      into.writeBuffer(addr A[0], A.len) != A.len:
+      not into.appendBytes(A):
     raise newException(IOError, "could not rewrite " & B.logPath())
   result = s.frameBytes
 
@@ -464,6 +470,7 @@ proc compactBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: orchestrator,
     id: uint64 = newLogId()
     f: File = nil
     A: ByteSeq = @[]
+    done: bool = true
   try:
     result = syncBox(B)
     if not result.ok:
@@ -471,27 +478,24 @@ proc compactBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: orchestrator,
     if not open(f, tmp, fmWrite):
       return (false, "cannot write " & tmp)
     A = headerBytes(id) & frameOf(brHead, sealBody(B, encodeHead(B.head, B.counter)))
-    discard f.writeBuffer(addr A[0], A.len)
+    done = f.appendBytes(A)
     for s in liveSlots(B):
       discard copyFrame(B, s, f)
-    flushFile(f)
-    if not syncFile(f):
-      f.close()
-      return (false, "fsync failed on " & tmp)
+    done = syncFile(f) and done
     f.close()
+    f = nil
+    if not done:
+      removeFile(tmp)
+      return (false, "could not write all of " & tmp & " (is the disk full?)")
     closeBoxFile(B)
     moveFile(tmp, B.logPath())
     result = syncDir(B.dir)
     if not result.ok:
       return
-    B.index = initTable[string, BoxSlot]()
-    B.keyOf = initTable[uint64, string]()
-    B.numbers = @[]
-    B.liveBytes = 0
-    B.chain = boxZeroHead
-    result = openBoxFile(B)
+    result = reloadBox(B)
     if result.ok:
       removeOrphanBlobs(B)
   except CatchableError as e:
     if f != nil: f.close()
-    result = (false, e.msg)
+    discard tryRemoveFile(tmp)
+    result = (false, e.msg & (if B.writer == nil: B.reloadNote() else: ""))

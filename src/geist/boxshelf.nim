@@ -136,7 +136,8 @@ proc openShelf*(root: string, rules: openArray[BoxRule],
 proc commitBox*(S: BoxShelf, B: BoxFile): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/B: the writes of this box on the disk; only then are replaced files
-  ## removed, and only then is a mostly dead log rewritten.
+  ## removed, and only then is a mostly dead log rewritten. A rewrite that fails
+  ## (no room) is no error of the write: the old log is whole and stays.
   var
     was: int64 = 0
   result = syncBox(B)
@@ -148,8 +149,7 @@ proc commitBox*(S: BoxShelf, B: BoxFile): tuple[ok: bool, err: string] {.
   if not B.needsCompacting():
     return
   was = B.size
-  result = compactBox(B)
-  if result.ok:
+  if compactBox(B).ok:
     S.charge(B.head.owner, 0, B.size - was)
 
 proc closeOne(S: BoxShelf, name: string) {.role: actor.} =

@@ -119,7 +119,7 @@ proc loadDecoySecret(dir: string): ByteSeq {.role: dataFetcher.} =
   if fileExists(path):
     return cast[ByteSeq](readFile(path))
   result = urandom(fullDigestBytes)
-  done = writeDurable(path, result)
+  done = replaceDurable(path, result, private = true)
   if not done.ok:
     raise newException(IOError, done.err)
 

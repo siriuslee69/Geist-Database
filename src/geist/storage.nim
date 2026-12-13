@@ -29,6 +29,7 @@ when defined(posix):
   import std/posix
 
 import runePragmas
+import ./durable
 import ./textfile
 import protocols/containers/answer
 
@@ -141,17 +142,15 @@ proc recordSpeed*(path: string, r: SpeedResult): tuple[ok: bool, err: string] {.
   var
     pairs: seq[tuple[key, value: string]] = @[]
     file: string = path / speedFileName
-    tmp: string = file & ".tmp"
   if not r.ok:
     return (false, "a failed speed test is not recorded: " & r.err)
   if not dirExists(path):
     return (false, "no folder at " & path & ", so its speed is not recorded")
   pairs = @[("geist-speed", "1"), ("writeMBs", $r.writeMBs),
     ("readMBs", $r.readMBs), ("sizeMb", $r.sizeMb)]
-  writeFile(tmp, renderFile(pairs))
-  moveFile(tmp, file)
-  gSpeeds[absolutePath(path)] = r.writeMBs
-  result = (true, "")
+  result = replaceDurable(file, renderFile(pairs))
+  if result.ok:
+    gSpeeds[absolutePath(path)] = r.writeMBs
 
 proc measuredSpeedOf*(path: string): float {.role: parser, tag: "storageIo|read".} =
   ## path: a storage path. Its recorded write speed in MB/s, or 0.0 when it was

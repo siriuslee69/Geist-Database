@@ -5,6 +5,12 @@
 ##   writeDurable(p, A)        bytes -> new file -> flush -> fsync
 ##   replaceDurable(p, A|s)    bytes -> p.tmp -> fsync -> rename -> fsync dir
 ##   syncDir(d)                make a rename itself durable
+##   shortenFile(p, n)         the file cut to its first n bytes
+##   private = true            only the owner may read the file (0600), and it is
+##                             so BEFORE the first byte is written: keys, secrets
+##
+## A full disk is an error here, never a short file called saved: the flush is
+## asked whether it worked (`syncFile`), and a file that did not fit is removed.
 ##
 ## Why two shapes:
 ##
@@ -41,10 +47,36 @@ elif defined(windows):
   proc flushFileBuffers(h: Handle): WINBOOL {.role: dataWriter,
     importc: "FlushFileBuffers", stdcall, dynlib: "kernel32".}
 
+proc cFlush(f: File): cint {.role: dataWriter, importc: "fflush", header: "<stdio.h>".}
+  ## f: 0 when every byte waiting in memory was taken by the system. Nim's own
+  ## `flushFile` throws this answer away, and with it "no space left".
+
+proc cFailed(f: File): cint {.role: parser, importc: "ferror", header: "<stdio.h>".}
+  ## f: not 0 when an EARLIER write to this file failed.
+
+proc cWrite(p: pointer, size, n: csize_t, f: File): csize_t {.role: dataWriter,
+  importc: "fwrite", header: "<stdio.h>".}
+  ## p/size/n/f: how many of the n pieces were taken.
+
+proc appendBytes*(f: File, A: openArray[uint8]): bool {.role: dataWriter,
+    tag: "storageIo|write".} =
+  ## f/A: written at the end of what was written so far. False when not all of it
+  ## fit. (Nim's `writeBuffer` raises instead, so a caller that asks for the count
+  ## never gets to clean up.) True is not yet "on the disk": `syncFile` says that.
+  result = A.len == 0 or cWrite(unsafeAddr A[0], 1, csize_t(A.len), f) == csize_t(A.len)
+
+proc handedOver*(f: File): bool {.role: dataWriter, tag: "storageIo|write".} =
+  ## f: everything written so far is out of this program and with the system; false
+  ## when any of it did not fit. It outlives a crash of the program, not a power
+  ## cut: `syncFile` is the stronger promise, and slower.
+  result = cFlush(f) == 0 and cFailed(f) == 0
+
 proc syncFile*(f: File): bool {.role: dataWriter,
     tag: "storageIo|write".} =
-  ## f: open file whose bytes are pushed from the kernel's cache to the
-  ## device. Everything else in this module is bookkeeping around this call.
+  ## f: an open file. Everything written so far goes to the device. False when
+  ## any of it did not fit; the file is then shorter than what was written.
+  if not f.handedOver():
+    return false
   when defined(posix):
     result = fsync(getFileHandle(f)) == 0
   elif defined(windows):
@@ -74,45 +106,77 @@ proc syncDir*(dir: string): tuple[ok: bool, err: string] {.role: dataWriter,
       return (false, "fsync failed on directory: " & dir)
     discard close(fd)
 
-proc writeDurable*(path: string, A: openArray[uint8]): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "storageIo|write".} =
-  ## path: destination, created or truncated.
-  ## A: payload written, flushed and fsynced before this returns.
-  ##
-  ## Use for a file whose NAME is not yet published -- a new generation.
-  ## For anything a reader may already be looking at, use `replaceDurable`.
+proc shortenFile*(path: string, bytes: int64): tuple[ok: bool, err: string] {.
+    role: dataWriter, tag: "storageIo|write".} =
+  ## path/bytes: the file keeps its first `bytes` bytes, and that is on the disk
+  ## when this returns. Needs no free room, so it works on a full disk.
   var
     f: File = nil
-    ok: bool = false
+    done: bool = false
+  when defined(windows):
+    var high: LONG = 0
+  if not open(f, path, fmReadWriteExisting):
+    return (false, "cannot open for writing: " & path)
+  when defined(windows):
+    high = LONG(bytes shr 32)
+    discard setFilePointer(getOsFileHandle(f), LONG(cast[int32](bytes and 0xFFFFFFFF)), addr high,
+      FILE_BEGIN)
+    done = setEndOfFile(getOsFileHandle(f)) != 0
+  else:
+    done = ftruncate(getFileHandle(f), Off(bytes)) == 0
+  done = done and syncFile(f)
+  f.close()
+  if not done:
+    return (false, "cannot shorten " & path)
+  result = (true, "")
+
+proc keepPrivate(path: string, private: bool) {.role: dataWriter,
+    tag: "storageIo|write".} =
+  ## path/private: nobody but the owner may read it, when `private`. Windows keeps
+  ## the rights of the user's own folder.
+  when defined(posix):
+    if private:
+      setFilePermissions(path, {fpUserRead, fpUserWrite})
+
+proc writeDurable*(path: string, A: openArray[uint8], private: bool = false): tuple[
+    ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =
+  ## path: destination, created or truncated.
+  ## A: payload written, flushed and fsynced before this returns.
+  ## private: only the owner may read it.
+  ##
+  ## Use for a file whose NAME is not yet published -- a new generation.
+  ## For anything that exists already, use `replaceDurable`: a failure here
+  ## removes the file, so half a file is never left behind.
+  var
+    f: File = nil
+    done: bool = false
   try:
     if parentDir(path).len > 0 and not dirExists(parentDir(path)):
       createDir(parentDir(path))
     if not open(f, path, fmWrite):
       return (false, "cannot open for writing: " & path)
-    if A.len > 0:
-      discard f.writeBuffer(unsafeAddr A[0], A.len)
-    flushFile(f)
-    ok = syncFile(f)
+    keepPrivate(path, private)
+    done = f.appendBytes(A)
+    done = syncFile(f) and done
     f.close()
     f = nil
-    if not ok:
-      return (false, "fsync failed on " & path)
+    if not done:
+      removeFile(path)
+      return (false, "could not write all of " & path & " (is the disk full?)")
     result = (true, "")
   except CatchableError as exc:
     if f != nil:
       f.close()
     result = (false, exc.msg)
 
-proc replaceDurable*(path: string, A: openArray[uint8]): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "storageIo|write".} =
+proc replaceDurable*(path: string, A: openArray[uint8], private: bool = false): tuple[
+    ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =
   ## path: file replaced ATOMICALLY -- a reader sees the old bytes or the
   ##   new ones, never a mixture, and never an empty file.
-  ## A: payload.
+  ## A: payload. private: only the owner may read it.
   var
-    tmp: string = ""
-    written: tuple[ok: bool, err: string] = (false, "")
-  tmp = path & ".tmp"
-  written = writeDurable(tmp, A)
+    tmp: string = path & ".tmp"
+    written: tuple[ok: bool, err: string] = writeDurable(tmp, A, private)
   if not written.ok:
     return written
   try:
@@ -122,8 +186,8 @@ proc replaceDurable*(path: string, A: openArray[uint8]): tuple[ok: bool,
     return (false, exc.msg)
   result = syncDir(parentDir(path))
 
-proc replaceDurable*(path, s: string): tuple[ok: bool, err: string] {.
+proc replaceDurable*(path, s: string, private: bool = false): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "storageIo|write".} =
   ## path/s: the same replacement for text -- the manifest and the lock
   ## file, both of which are one line a person may want to read.
-  result = replaceDurable(path, toOpenArrayByte(s, 0, s.len - 1))
+  result = replaceDurable(path, toOpenArrayByte(s, 0, s.len - 1), private)

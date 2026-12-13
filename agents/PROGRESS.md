@@ -1,4 +1,32 @@
-Commit Message: The byte and command helpers come from Fylgia; a damaged key file is an answer
+Commit Message: A full disk is an error, never a short file called saved
+
+## 2026-12-13 A full disk
+
+Found while checking the attack list (row D8 and N40 of Nebel's catalog): Nim's `flushFile`
+throws its answer away, so a write that did not fit could be called saved.
+
+```text
+  what                                   before                        now
+  -------------------------------------  ----------------------------  ---------------------------
+  settings, notes, lease (durable.nim)   a cut file replaced the good  refused, the old file stays
+                                         one
+  rewriting a mostly dead box log        items at the end were lost    refused, the old log stays
+  an item that did not fit               stayed in memory; LATER       the box is read again from
+                                         items lay behind half a       the disk (`reloadBox`), and
+                                         record, gone after a restart  goes on when there is room
+  a key file saved over an old one       written in place: a power     replaced whole, and only the
+                                         cut could lose the key        owner may read it (0600)
+  a sidecar payload                      half a payload under its      replaced whole
+                                         final name counted as stored
+```
+
+One place decides it: `syncFile` asks the flush, `appendBytes` asks the write. `writeDoc`,
+`convertDocFile`, locators, notes, folder files and speed files all go through `replaceDurable`.
+`shortenFile` cuts a torn tail without needing free room (Linux run; the Windows branch is only
+compiled). test_full_disk.nim uses the system's file size limit as a disk with no room; its
+first three tests fail on the old code.
+
+Checked: nimble test 553 OK, runExamples exit 0.
 
 ## 2026-12-13 Shared helpers, and key files cut short
 

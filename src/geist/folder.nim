@@ -31,6 +31,7 @@
 import std/[os, strutils, json, tables, times]
 
 import runePragmas
+import ./durable
 import ./types
 import ./config
 import ./format
@@ -127,9 +128,9 @@ proc writeAtomic(path, text: string) {.role: dataWriter, tag: "storageIo|write".
   ## path/text: the file is written beside its name and renamed into place, so a
   ## crash leaves the old file or the new one, never half of each.
   var
-    tmp: string = path & ".tmp"
-  writeFile(tmp, text)
-  moveFile(tmp, path)
+    done: tuple[ok: bool, err: string] = replaceDurable(path, text)
+  if not done.ok:
+    raise newException(IOError, done.err)
 
 proc parseFlag(value: string): tuple[ok: bool, allow: bool] {.role: parser.} =
   ## value: "allow" or "deny". Anything else is not a flag.

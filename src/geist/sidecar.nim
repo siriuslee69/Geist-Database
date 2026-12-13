@@ -33,6 +33,7 @@ import std/[os, strutils, tables]
 import tyr
 
 import runePragmas
+import ./durable
 import ./types
 import ./crypto/hashing
 import ./format
@@ -209,7 +210,7 @@ proc putSidecar*(S: var SidecarStore, A: openArray[uint8]): Ref {.
     locator: string = ""
     full: string = ""
     root: string = ""
-    dir: string = ""
+    wrote: tuple[ok: bool, err: string] = (false, "")
   hash = geistHash(S.hash, A, fullDigestBytes)
   locator = sidecarLocator(hash)
   result.target = rtSidecar
@@ -222,10 +223,9 @@ proc putSidecar*(S: var SidecarStore, A: openArray[uint8]): Ref {.
     raise newException(IOError, "no storage path has room for a sidecar of " &
       $A.len & " bytes; add a folder to [default] storage or free some space")
   full = root / locator
-  dir = parentDir(full)
-  if not dirExists(dir):
-    createDir(dir)
-  writeFile(full, cast[string](@A))
+  wrote = replaceDurable(full, A)
+  if not wrote.ok:
+    raise newException(IOError, wrote.err)
   S.writes = S.writes + 1'u32
   S.bytesWritten = S.bytesWritten + uint64(A.len)
 
@@ -324,15 +324,12 @@ proc putLocator*(s: SidecarStore, l: SidecarLocator): tuple[ok: bool, err: strin
   ## or the new one. Refused while sidecars are off for this store.
   var
     path: string = locatorPathOf(s, l.hash)
-    tmp: string = path & ".tmp"
   if not s.canEscape():
     return (false, "sidecars are off for this store, so no locator is written")
   if path.len == 0:
     return (false, "no storage path has room for a locator")
   createDir(parentDir(path))
-  writeFile(tmp, locatorText(l))
-  moveFile(tmp, path)
-  result = (true, "")
+  result = replaceDurable(path, locatorText(l))
 
 proc applyTrust*(s: var SidecarStore, path: string, trustUnsigned: bool) {.
     role: configurator, tag: "cryptoBoundary|storageIo|read".} =
@@ -371,15 +368,12 @@ proc leaveNote*(s: SidecarStore, hash: ByteSeq, text: string): tuple[ok: bool,
   ## payload is referenced. Refused when the payload is not stored here.
   var
     full: string = s.storedAt(sidecarLocator(hash))
-    tmp: string = ""
   if full.len == 0:
     return (false, "no payload with that hash is stored here, so there is nothing " &
       "to leave a note for")
-  tmp = full & noteSuffix & ".tmp"
-  writeFile(tmp, text)
-  moveFile(tmp, full & noteSuffix)
-  removeFile(full)
-  result = (true, "")
+  result = replaceDurable(full & noteSuffix, text)
+  if result.ok:
+    removeFile(full)
 
 proc hashFileFor*(k: HashKind, path: string): ByteSeq {.role: parser,
     tag: "cryptoBoundary|storageIo|read".} =

@@ -200,19 +200,14 @@ proc appendRecords(S: BoxShelf, B: BoxFile, C: BoxCopyChunk): tuple[ok: bool,
     pos = pos + r.frameBytes
   f.close()
   removeFile(tmp)
-  if C.bytes.len > 0 and B.writer.writeBuffer(unsafeAddr C.bytes[0], C.bytes.len) != C.bytes.len:
-    return (false, "could not write to " & B.logPath())
+  if not B.writer.appendBytes(C.bytes):
+    discard reloadBox(B)
+    return (false, "could not write to " & B.logPath() & " (is the disk full?)")
   B.dirty = true
   result = syncBox(B)
   if not result.ok:
     return
-  closeBoxFile(B)
-  B.index = initTable[string, BoxSlot]()
-  B.keyOf = initTable[uint64, string]()
-  B.numbers = @[]
-  B.liveBytes = 0
-  B.chain = boxZeroHead
-  result = openBoxFile(B)
+  result = reloadBox(B)
   if result.ok:
     S.charge(B.head.owner, 0, B.size - was)
 

@@ -87,7 +87,7 @@ proc feedSidecar*(W: var SidecarWriter, A: openArray[uint8]) {.role: dataWriter,
   if W.failed.len > 0 or A.len == 0:
     return
   updateBlake3(W.hasher, A)
-  if W.file.writeBuffer(unsafeAddr A[0], A.len) != A.len:
+  if not W.file.appendBytes(A):
     W.failed = "could not write to " & W.path
     return
   W.size = W.size + int64(A.len)
@@ -114,7 +114,6 @@ proc finishSidecar*(S: var SidecarStore, W: var SidecarWriter): Answer[Ref] {.
   if W.failed.len > 0:
     W.abortSidecar()
     return refuse[Ref](W.failed)
-  flushFile(W.file)
   done = syncFile(W.file)
   W.file.close()
   W.file = nil
