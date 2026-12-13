@@ -261,17 +261,21 @@ proc nextIdFor*(S: var Session): RowId {.role: actor,
   ## so asking twice without storing gives the same answer.
   result = S.nextRowId()
 
-proc compact*(S: var Session): Answer[uint32] {.
+proc compact*(S: var Session, forgetDeletes: bool = false): Answer[uint32] {.
     role: orchestrator, tag: "appApi|db|orchestrator|storageIo|write".} =
   ## S: session whose log is rewritten to hold only what is visible.
   ##
   ##   before  id1 v1 | id2 v1 | id1 v2 | id3 v1 | id3 tombstone
-  ##   after   id2 v1 | id1 v2
+  ##   after   id2 v1 | id1 v2 | id3 tombstone
   ##
-  ## Ids and their contents survive; superseded versions and tombstones do
-  ## not. That is the trade: the space comes back, and a follower that had
-  ## not caught up can no longer be told what it missed row by row -- it
-  ## has to take the whole cluster again.
+  ## forgetDeletes: tombstones go as well. Only for a store that no other machine
+  ##   holds a copy of. A tombstone is an empty row with an id, and it is the only
+  ##   thing that says "deleted": a copy that was away while it existed keeps the row
+  ##   for ever without it, and hands it back on the next sync.
+  ##
+  ## Ids and their contents survive; superseded versions do not. That is the
+  ## trade: the space comes back, and a follower that had not caught up can no
+  ## longer be told what it missed row by row -- it has to take the whole log again.
   ##
   ## The allocator does NOT go backwards, even though the largest stored id
   ## may just have been removed. See the watermark note above.
@@ -279,6 +283,7 @@ proc compact*(S: var Session): Answer[uint32] {.
     fresh: ClusterBuild = default(ClusterBuild)
     i: int = 0
     keep: RowId = 0'u64
+    at: uint32 = 0'u32
     before: uint32 = 0'u32
   if S.readOnly:
     return refuse[uint32](S.writeRefusal())
@@ -290,8 +295,11 @@ proc compact*(S: var Session): Answer[uint32] {.
   fresh = initClusterBuild(crEntry, cmAppend, S.entries.schema,
     S.sidecarStore, S.entries.schemaId, S.config.chainHash,
     S.config.treeHash)
-  while i < S.live.live.len:
-    fresh.addRowBytes(S.entries.rowBytesAt(S.live.live[i]))
+  while i < S.live.order.len:
+    at = uint32(S.live.positionOf(S.live.order[i]))
+    if not forgetDeletes or
+        not S.entries.schema.rowFlagsOf(S.entries.rowBytesAt(at)).isTombstone():
+      fresh.addRowBytes(S.entries.rowBytesAt(at))
     i = i + 1
   S.entries = fresh
   S.indexLive()

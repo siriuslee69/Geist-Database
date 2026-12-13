@@ -441,6 +441,11 @@ $ geist --path data/notes sweep      # drop big values no remaining row points a
 `compact` first, `sweep` second: a superseded version still in the log is
 a live reference to its payload.
 
+A deleted row leaves a mark (an empty row with its id) and `compact` keeps it. The mark is the
+only thing that says "deleted" to a copy on another machine. Without it, a laptop that was away
+for a month keeps the row, and hands it back on its next sync. When no other machine holds a
+copy, `compact --forget-deletes` drops the marks too.
+
 ## 1.6 Inside a row
 
 Ask the store what it made of your object:

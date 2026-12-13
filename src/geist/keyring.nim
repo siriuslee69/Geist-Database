@@ -309,7 +309,7 @@ proc saveRing(K: var Keyrings, i: int): tuple[ok: bool, err: string] {.
   ## K/i: one changed ring onto the disk, compacted first when its old versions
   ## outnumber its live rows, so edits do not grow the file without end.
   if K.rings[i].session.logCount() > 2'u32 * K.rings[i].session.entryCount():
-    discard K.rings[i].session.compact()
+    discard K.rings[i].session.compact(forgetDeletes = true)
   result = K.rings[i].session.save()
   if not result.ok:
     return (false, "ring " & K.rings[i].name & ": " & result.err)

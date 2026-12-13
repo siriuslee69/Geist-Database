@@ -20,6 +20,10 @@ throws its answer away, so a write that did not fit could be called saved.
                                          final name counted as stored
 ```
 
+Also: `compact` keeps the marks of deleted rows. It used to drop them, so a copy that was away
+kept the row and handed it back on the next sync. `compact(forgetDeletes = true)` and
+`geist compact --forget-deletes` drop them; the key rings do, nobody else holds a copy of those.
+
 One place decides it: `syncFile` asks the flush, `appendBytes` asks the write. `writeDoc`,
 `convertDocFile`, locators, notes, folder files and speed files all go through `replaceDurable`.
 `shortenFile` cuts a torn tail without needing free room (Linux run; the Windows branch is only

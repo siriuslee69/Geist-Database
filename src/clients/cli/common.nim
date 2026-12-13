@@ -61,6 +61,8 @@ type
     sealPasswordFile*: string
     binary*: string
     freshIds*: bool
+    forgetDeletes*: bool
+      ## compact: the marks of deleted rows go as well
     ## sidecars/storage/storagePolicy: this run's values for the runtime settings
     ##   of the same names (`--sidecars on|off`, `--storage a,b`,
     ##   `--storage-policy priority|speed`). Empty: the [default] value stands.
@@ -130,7 +132,9 @@ commands
                           as shown by `list`. Unnamed fields keep their
                           current value
   delete <row>            remove one row, by id or @position
-  compact                 reclaim superseded versions and tombstones
+  compact                 reclaim superseded versions; --forget-deletes also drops
+                          the marks of deleted rows (only when no other machine
+                          holds a copy)
   sweep                   delete sidecar payloads no row references
   get <index>             show one visible row
   list                    list rows up to --limit
@@ -209,8 +213,8 @@ proc nameArg*(o: Options): string {.role: parser, tag: "cli|parsing".} =
   result = o.args[1]
 
 const
-  cliFlags*: array[8, string] = ["json", "transposed", "t", "help", "h",
-    "secret", "fresh-ids", "top"]
+  cliFlags*: array[9, string] = ["json", "transposed", "t", "help", "h",
+    "secret", "fresh-ids", "forget-deletes", "top"]
     ## The options that take NO value; every other option takes one.
 
 proc addWord*(o: var Options, word: string) {.role: truthBuilder, inline,
@@ -265,6 +269,7 @@ proc parseOptions*(argv: openArray[string]): Options {.role: parser,
     of "seal-password-file": result.sealPasswordFile = value
     of "binary": result.binary = value
     of "fresh-ids": result.freshIds = true
+    of "forget-deletes": result.forgetDeletes = true
     of "sidecars": result.sidecars = value
     of "storage": result.storage = value
     of "storage-policy": result.storagePolicy = value

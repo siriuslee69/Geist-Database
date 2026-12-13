@@ -178,11 +178,14 @@ suite "compaction":
     check db.entryCount() == 2'u32
     var done = db.compact()
     check done.ok
-    check done.value == 4'u32
-    check db.logCount() == 2'u32
+    check done.value == 3'u32
+    check db.logCount() == 3'u32     # two rows, and the mark that the third is gone
     check db.entryCount() == 2'u32
     check byId[Note](db, ids[0]).value.title == "a3"
     check byId[Note](db, ids[1]).value.title == "b"
+    check not byId[Note](db, ids[2]).found
+    check db.compact(forgetDeletes = true).value == 1'u32
+    check db.logCount() == 2'u32
     check not byId[Note](db, ids[2]).found
     db.close()
 

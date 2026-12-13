@@ -154,12 +154,13 @@ proc idAt*[T](C: Collection[T], i: int): RowId {.role: parser,
   ## `pairs` into something that can be changed afterwards.
   result = C.session.idAt(uint32(i))
 
-proc compact*[T](C: var Collection[T]): Answer[uint32] {.
+proc compact*[T](C: var Collection[T], forgetDeletes: bool = false): Answer[uint32] {.
     role: orchestrator, tag: "appApi|db|write",
     discardable.} =
-  ## C: collection whose superseded versions and tombstones are reclaimed.
-  ## Nothing visible changes; the file gets smaller.
-  result = C.session.compact()
+  ## C: collection whose superseded versions are reclaimed. Nothing visible changes;
+  ## the file gets smaller. forgetDeletes: the marks of deleted rows go as well; see
+  ## `compact` of a Session for who may ask that.
+  result = C.session.compact(forgetDeletes)
 
 proc sweepSidecar*[T](C: var Collection[T]): Swept {.role: orchestrator,
     tag: "appApi|db|sidecar|write", discardable.} =

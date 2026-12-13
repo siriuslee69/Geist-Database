@@ -274,14 +274,14 @@ proc cmdSweep*(o: Options) {.role: actor,
 
 proc cmdCompact*(o: Options) {.role: actor,
     tag: "cli|db|maintenance|write".} =
-  ## o: options. Reclaims superseded versions and tombstones. Visible rows
-  ## and their ids are untouched; the file gets smaller.
+  ## o: options. Reclaims superseded versions, and with --forget-deletes the
+  ## marks of deleted rows. Visible rows and their ids are untouched.
   var
     before: uint32 = 0'u32
     done: Answer[uint32] = default(Answer[uint32])
   writing(o, db):
     before = db.logCount()
-    done = db.compact()
+    done = db.compact(o.forgetDeletes)
     if not done.ok:
       fail(done.err)
     echo "compacted: ", before, " stored rows -> ", db.logCount(),
