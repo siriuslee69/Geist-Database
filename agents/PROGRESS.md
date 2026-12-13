@@ -20,7 +20,11 @@ And `compact` keeps the marks of deleted rows. It used to drop them, so a copy t
 kept the row and handed it back. `compact(forgetDeletes = true)` and `geist compact
 --forget-deletes` drop them; the key rings do, nobody else holds a copy of those.
 
-Checked: nimble test 557 OK, runExamples exit 0.
+Also: a folder that shows no data and only one of `geist.version` and `geist.permissions` is being
+created (by another process, or by one that lost power half way) and is finished. It was refused,
+for good after a power cut. With data in it, it is refused as before.
+
+Checked: nimble test 558 OK, runExamples exit 0.
 
 ## 2026-12-13 A full disk
 

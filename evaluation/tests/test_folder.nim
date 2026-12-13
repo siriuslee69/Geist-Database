@@ -71,6 +71,19 @@ suite "the folder files":
     check readFile(liveDataPath(dir, storeBaseName)) == before
     removeDir(dir)
 
+  # {.testKind: tkRegression, covers: "checkFolder|writeFolderFiles",
+  #   pins: "a folder whose creation stopped half way, or that another process was creating, was refused".}
+  test "a folder that holds no data and only one of its files is finished, not refused":
+    var
+      dir: string = ""
+    for gone in [folderPermissionsName, folderVersionName]:
+      dir = freshDir("geist_t_folder_half")
+      writeFolderFiles(dir, FolderPolicy(read: true, write: true, sidecars: true))
+      removeFile(dir / gone)
+      check checkFolder(dir, forWrite = true).fresh
+      discard openGeist[Item](dir, itemConfig(), "")
+      check fileExists(dir / gone)
+
 suite "permissions":
 
   # {.testKind: tkEdgeCase, covers: "checkFolder".}

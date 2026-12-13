@@ -146,6 +146,11 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
     tag: "storageIo|read".} =
   ## dir/forWrite: may this folder be used for the purpose? Fail closed: anything
   ## that is not clearly valid is an error, and the error says what to do.
+  ##
+  ## A folder with no data and only one of the two files is being created: by another
+  ## process this very moment, or by one that lost power half way. `writeFolderFiles`
+  ## finishes it. The data is looked for FIRST: it is written last, so a folder that
+  ## shows data has had both files before.
   var
     files: tuple[version, permissions: string] = folderFilesOf(dir)
     version: Answer[Table[string, string]] =
@@ -154,12 +159,13 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
       Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
     flag: tuple[ok: bool, allow: bool] = (false, false)
     format: int = 0
+    held: bool = hasDatabase(dir)
   result.policy = FolderPolicy(read: true, write: true, sidecars: true)
+  if not held and not (fileExists(files.version) and fileExists(files.permissions)):
+    result.ok = true
+    result.fresh = true
+    return
   if not fileExists(files.version) and not fileExists(files.permissions):
-    if not hasDatabase(dir):
-      result.ok = true
-      result.fresh = true
-      return
     result.err = "the folder " & dir & " holds Geist data but has no " &
       folderVersionName & " or " & folderPermissionsName & ", so it is refused " &
       "for reading and for writing. Check the data, then run `geist folder " &
