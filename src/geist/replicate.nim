@@ -65,20 +65,23 @@ proc rowsSince*(s: Session, cursor: uint64, limit: int = 256,
     i = i + 1'u32
 
 proc changeOf(S: Session, ident: tuple[id: RowId, flags: uint64],
-    data: openArray[uint8]): tuple[same: bool, kind: ChangeKind] {.
+    data: openArray[uint8]): tuple[old: bool, kind: ChangeKind] {.
     role: parser, tag: "db|sync".} =
   ## S/ident/data: what storing this row from a peer would be.
   ##
   ##   no id at all                       ckAdded
   ##   id unknown, not a tombstone        ckAdded
   ##   id unknown, a tombstone            ckDeleted
-  ##   id known, these exact bytes        same -- nothing to do
+  ##   id known, not newer (`supersedes`)  old -- nothing to do
   ##   id known, a tombstone              ckDeleted
   ##   id known, other bytes              ckUpdated
   var
     at: int = (if ident.id == 0'u64: -1 else: S.live.positionOf(ident.id))
-  if at >= 0 and S.entries.rowBytesAt(uint32(at)) == @data:
-    return (true, ckAdded)
+    held: ByteSeq = @[]
+  if at >= 0:
+    held = S.entries.rowBytesAt(uint32(at))
+    if not supersedes(ident.flags, S.entries.schema.rowFlagsOf(held), data, held):
+      return (true, ckAdded)
   if ident.id != 0'u64 and ident.flags.isTombstone():
     return (false, ckDeleted)
   result = (false, (if at >= 0: ckUpdated else: ckAdded))
@@ -93,13 +96,13 @@ proc applyRow*(S: var Session, r: Row): Answer[RowId] {.
   ## logic, and it is the same three lines for all three cases -- which is
   ## the payoff for keeping identity inside the row.
   ##
-  ## A row already present at the same version is skipped, so replaying an
-  ## overlapping range is harmless. Peers retry; an apply that was not
+  ## A version that is not newer than the one held is skipped, so replaying an
+  ## overlapping range, or a whole old log, is harmless. Peers retry; an apply that was not
   ## idempotent would turn a retry into a duplicate.
   var
     shaped: tuple[ok: bool, err: string] = (false, "")
     ident: tuple[id: RowId, flags: uint64] = (default(RowId), 0'u64)
-    change: tuple[same: bool, kind: ChangeKind] = (false, ckAdded)
+    change: tuple[old: bool, kind: ChangeKind] = (false, ckAdded)
   if S.readOnly:
     return refuse[RowId](S.writeRefusal())
   shaped = validateRow(S.entries.schema, r.data)
@@ -110,8 +113,8 @@ proc applyRow*(S: var Session, r: Row): Answer[RowId] {.
   if S.hasIdentity() and ident.id == 0'u64:
     return refuse[RowId]("row from peer carries no identity")
   change = S.changeOf(ident, r.data)
-  if change.same:
-    # Already have exactly this version.
+  if change.old:
+    # Already have this version, or a newer one.
     return answer(ident.id)
   discard S.appendPacked(r.data, ident.id, ident.flags, change.kind)
   result = answer(ident.id)
@@ -121,8 +124,7 @@ proc applyRows*(S: var Session, R: openArray[Row]): Answer[int] {.
     tag: "appApi|db|sync|write".} =
   ## S/R: a batch from a peer, applied IN ORDER and flushed once.
   ##
-  ## Order matters and is the sender's: two versions of one row must not
-  ## swap places on the way in, or the older one would win.
+  ## The order is the sender's; which version of a row wins does not depend on it.
   var
     i: int = 0
     one: Answer[RowId] = default(Answer[RowId])

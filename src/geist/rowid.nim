@@ -217,11 +217,82 @@ proc isTombstone*(flags: uint64): bool {.role: parser, inline,
   ## flags: the `__flags` word. Only bit 0 is consulted.
   result = (flags and tombstoneFlag) != 0'u64
 
-proc tombstoneRow*(s: Schema, id: RowId,
+## ------------------------ which version is newer --------------------
+##
+## Two machines hold a copy of one row. Each may change it while the other is
+## away, and each may send its WHOLE log again (a lost cursor, a compacted
+## store). So the order of arrival says nothing about age, and every version
+## says itself how old it is, in the bits of `__flags` the tombstone leaves:
+##
+##    63          40 39                          8 7          1   0
+##   +--------------+-----------------------------+------------+---+
+##   | writer       | version                     | 0          | T |
+##   |  24 bits     |  32 bits                    |  7 bits    |   |
+##   +--------------+-----------------------------+------------+---+
+##    node tag of     0 for a new row, then one    unused       tombstone
+##    who changed it  more than the version it
+##                    replaces
+##
+##   A changes row 7       version 1, writer A
+##   B changes it too      version 1, writer B     (both were away)
+##   they meet             the higher version wins; the same version: the higher
+##                         writer tag. Both machines decide alike, no clock needed
+##
+## The losing change is dropped, not merged. A box (geist/box) is the place for
+## things two people write at the same time.
+##
+## Rows written before versions existed all say 0. Between two of those the one
+## that arrives last wins, as it always did; the first change ends that.
+
+const
+  rowVersionShift = 8
+  rowVersionMask = 0xFFFFFFFF'u64
+
+proc versionOf*(flags: uint64): uint64 {.role: parser, inline,
+    tag: "appApi|db|sync".} =
+  ## flags: the `__flags` word; how often the row was changed before this.
+  result = (flags shr rowVersionShift) and rowVersionMask
+
+proc flagsAfter*(held, nodeTag: uint64, removed: bool = false): uint64 {.
+    role: math, tag: "db|sync|write".} =
+  ## held: the `__flags` of the version being replaced.
+  ## nodeTag/removed: who replaces it, and whether by a tombstone.
+  result = (min(held.versionOf() + 1'u64, rowVersionMask) shl rowVersionShift) or
+    ((nodeTag and rowIdNodeMask) shl rowIdCounterBits) or
+    (if removed: tombstoneFlag else: 0'u64)
+
+proc isLarger(A, B: openArray[uint8]): bool {.role: math, tag: "db|sync".} =
+  ## A/B: compared byte by byte from the front; a longer one beats its own beginning.
+  var
+    i: int = 0
+    n: int = min(A.len, B.len)
+  while i < n and A[i] == B[i]:
+    i = i + 1
+  if i == n:
+    return A.len > B.len
+  result = A[i] > B[i]
+
+proc supersedes*(flags, held: uint64, A, H: openArray[uint8]): bool {.
+    role: parser, tag: "db|sync".} =
+  ## flags/A: a version that arrived, its `__flags` and its bytes.
+  ## held/H: the one already stored.
+  ##
+  ## One writer, one version, other bytes: the folder was copied, or an old backup
+  ## of it runs again. The larger bytes win, so that every machine still agrees.
+  if flags.versionOf() != held.versionOf():
+    return flags.versionOf() > held.versionOf()
+  if (flags shr rowIdCounterBits) != (held shr rowIdCounterBits):
+    return flags > held
+  if flags.versionOf() == 0'u64:
+    return @A != @H
+  result = isLarger(A, H)
+
+proc tombstoneRow*(s: Schema, id: RowId, flags: uint64,
     store: SidecarStore = SidecarStore()): ByteSeq {.role: truthBuilder,
     tag: "appApi|db|write".} =
   ## s: schema the tombstone is packed against.
   ## id: the row being removed.
+  ## flags: from `flagsAfter(..., removed = true)`.
   ## store: sidecar; never used, since a tombstone writes no values.
   ##
   ## A removal is an ordinary row: the id, the flag, and every other column
@@ -233,7 +304,7 @@ proc tombstoneRow*(s: Schema, id: RowId,
     i: int = 0
   W = initRowWriter(s, store)
   W.writeU64(id)
-  W.writeU64(tombstoneFlag)
+  W.writeU64(flags)
   i = identityColumnCount
   while i < s.slots.len:
     W.writeColumn(@[])

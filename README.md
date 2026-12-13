@@ -121,7 +121,8 @@ knows the schema knows every offset.
   row header      the per-row bitmap prefix. Zero bytes unless the schema
                   collapses nulls or has a capped column.
   __rowId         reserved column 0. u64 = 24-bit node tag | 40-bit counter.
-  __flags         reserved column 1. u64; bit 0 set means tombstone.
+  __flags         reserved column 1. u64; bit 0 set means tombstone, the rest
+                  says how new this version of the row is (section 1.5).
   packed row      the bytes actually stored: row header, then every
                   present column's bytes end to end, in schema order.
 
@@ -430,6 +431,31 @@ echo db.entryCount(), " visible / ", db.logCount(), " stored"
 
 That is also why `rowsSince` can answer "everything after
 position N" — the log only grows, so a position keeps its meaning.
+
+**Which version is newer.** Two machines can change the same row while they do not see each
+other, and an old copy can be sent long after a new one. The order of arrival therefore decides
+nothing; every version carries its own place in `__flags`:
+
+```text
+  bits     what       value
+  -------  ---------  ------------------------------------------------------------
+  0        tombstone  1 when this version says "deleted"
+  1..7     unused     0
+  8..39    version    0 for a new row; each change stores one more than it replaces
+  40..63   writer     the node tag of the store that made the change; 0 for a new row
+
+  arrives           held              stored?
+  ----------------  ----------------  ----------------------------------------------
+  version 2         version 1         yes
+  version 1         version 2         no: it is old, however late it comes
+  version 2, tag 9  version 2, tag 5  yes: both changed it apart; the higher tag wins
+  version 2, tag 5  version 2, tag 9  no: so both machines end with the same row
+```
+
+The change that loses is dropped, not merged. Things several people write at the same time
+belong in a box (chapter "boxes", `openShelf`), which asks the second writer to merge. Rows from before
+2026-12-13 all have version 0; between two of those the last to arrive wins, until the first
+change. A row built by hand takes `flags = db.editFlags(id)`.
 
 Two commands trim it, in this order:
 

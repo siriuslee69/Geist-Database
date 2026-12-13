@@ -1,4 +1,26 @@
-Commit Message: A full disk is an error, never a short file called saved
+Commit Message: Rows say how new they are: an old copy never wins
+
+## 2026-12-13 Which version of a row is newer
+
+Found by a Nebel test written for row D6 of its attack catalog. A row had no version, so the
+copy that ARRIVED last won. A phone that compacted its store sends its whole log again, and so
+its week-old rows replaced the newer ones on the server, deletes included.
+
+```text
+  before   phone: row 7 "draft"  ---- sent again --->  server: "final" becomes "draft"
+  now      version 0             ---- sent again --->  server holds version 1: nothing happens
+```
+
+The version and the writer sit in the unused bits of `__flags` (README 1.5), so no column and no
+byte was added and old files open unchanged. `applyRow` asks `supersedes`; `set`, `delete`, the
+command line and an import over existing rows stamp `editFlags(id)`; `putRow` refuses a
+replacement that has no new version.
+
+And `compact` keeps the marks of deleted rows. It used to drop them, so a copy that was away
+kept the row and handed it back. `compact(forgetDeletes = true)` and `geist compact
+--forget-deletes` drop them; the key rings do, nobody else holds a copy of those.
+
+Checked: nimble test 557 OK, runExamples exit 0.
 
 ## 2026-12-13 A full disk
 
@@ -19,10 +41,6 @@ throws its answer away, so a write that did not fit could be called saved.
   a sidecar payload                      half a payload under its      replaced whole
                                          final name counted as stored
 ```
-
-Also: `compact` keeps the marks of deleted rows. It used to drop them, so a copy that was away
-kept the row and handed it back on the next sync. `compact(forgetDeletes = true)` and
-`geist compact --forget-deletes` drop them; the key rings do, nobody else holds a copy of those.
 
 One place decides it: `syncFile` asks the flush, `appendBytes` asks the write. `writeDoc`,
 `convertDocFile`, locators, notes, folder files and speed files all go through `replaceDurable`.

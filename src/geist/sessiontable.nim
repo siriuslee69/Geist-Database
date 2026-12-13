@@ -25,6 +25,9 @@
 ##   (no column)     yes               either      the next free id
 ##   any             no                either      appended, no id
 ##
+## A row that is replaced gets the next version of that row (./rowid, `flagsAfter`): an
+## import is a change made here, so it wins on every other copy too.
+##
 ## AN IMPORT IS ALL OR NOTHING. Every row is built once BEFORE anything is
 ## stored, so a bad cell in row 900 stops the import with nothing written,
 ## instead of leaving 899 rows of a half-read file behind.
@@ -33,6 +36,7 @@
 
 import runePragmas
 import ./types
+import ./rowid
 import ./dynamic
 import ./secret
 import ./doc
@@ -115,6 +119,10 @@ proc identityFor(S: var Session, t: TextTable, i: int,
   result = t.cellIdentity(i)
   if freshIds or result.id == 0'u64:
     result.id = S.nextIdFor()
+    result.flags = 0'u64
+  # A file laid over rows this store holds is a change made here and now.
+  if result.flags.versionOf() < S.editFlags(result.id).versionOf():
+    result.flags = S.editFlags(result.id, result.flags.isTombstone())
 
 proc checkRows(S: Session, t: TextTable): string {.role: sanitizer,
     tag: "db|read".} =

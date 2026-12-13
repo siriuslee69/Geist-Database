@@ -503,7 +503,8 @@ and a backup unable to lose them separately from the row they belong to.
 cannot claim an identity its columns contradict.
 
 **The log and the live view.** An update appends a new version; a delete
-appends a tombstone. `LiveIndex` is the newest version of each id, rebuilt
+appends a tombstone. Which of two versions is newer is written in `__flags`, not read off the
+order of arrival (README 1.5). `LiveIndex` is the newest version of each id, rebuilt
 by one pass at open — the same pass that already loads the rows — and
 maintained incrementally after that. `entryCount` is what a caller can
 see, `logCount` what is stored.

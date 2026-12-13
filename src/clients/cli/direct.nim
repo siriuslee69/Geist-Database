@@ -192,7 +192,7 @@ proc cmdSet*(o: Options) {.role: actor,
     merged = rowValues(db.entries.schema, db.entries.rowBytesAt(uint32(at)))
     for k, v in pairs.value:
       merged[k] = v
-    built = buildRow(db.entries.schema, merged, db.sidecarStore, id)
+    built = buildRow(db.entries.schema, merged, db.sidecarStore, id, db.editFlags(id))
     if not built.ok:
       fail(built.err)
     discard db.putRow(Row(data: built.value))

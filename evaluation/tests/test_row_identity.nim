@@ -212,6 +212,74 @@ suite "compaction":
     check fresh.counterOf() > ids[1].counterOf()
     re.close()
 
+suite "two copies of one row":
+  # {.testKind: tkRegression, covers: "applyRow|supersedes",
+  #   pins: "a row had no version: whichever copy was sent LAST won, however old it was".}
+  test "an old copy that arrives later changes nothing":
+    var
+      a = openGeist[Note](freshRoot("geist_t_old_a"), appConfig())
+      b = openGeist[Note](freshRoot("geist_t_old_b"), appConfig())
+      ids = a.put(@[Note(noteId: 1, title: "draft"), Note(noteId: 2, title: "gone")])
+    check b.applyRows(a.rowsSince(0, 10)).value == 2
+    check a.set(ids[0], Note(noteId: 1, title: "final"))
+    check a.delete(ids[1])
+    check a.applyRows(b.rowsSince(0, 10)).value == 0
+    check byId[Note](a, ids[0]).value.title == "final"
+    check not byId[Note](a, ids[1]).found
+    # and the other way round the news does arrive, in any order
+    for r in [a.rowsSince(3, 1)[0], a.rowsSince(2, 1)[0], a.rowsSince(0, 1)[0]]:
+      check b.applyRow(r).ok
+    check byId[Note](b, ids[0]).value.title == "final"
+    check b.entryCount() == 1'u32
+    a.close()
+    b.close()
+
+  # {.testKind: tkProperty, covers: "supersedes|editFlags".}
+  test "two changes made apart end the same on both sides":
+    var
+      a = openGeist[Note](freshRoot("geist_t_apart_a"), appConfig())
+      b = openGeist[Note](freshRoot("geist_t_apart_b"), appConfig())
+      id = a.put(Note(noteId: 1, title: "start"))
+      changed: seq[Row] = @[]
+    check b.applyRows(a.rowsSince(0, 10)).ok
+    check a.set(id, Note(noteId: 1, title: "by a"))
+    check b.set(id, Note(noteId: 1, title: "by b"))
+    changed = a.rowsSince(1, 10)
+    check a.applyRows(b.rowsSince(1, 10)).ok
+    check b.applyRows(changed).ok
+    check byId[Note](a, id).value.title == byId[Note](b, id).value.title
+    # the next change stands above both
+    check b.set(id, Note(noteId: 1, title: "later"))
+    check a.applyRows(b.rowsSince(0, 10)).ok
+    check byId[Note](a, id).value.title == "later"
+    a.close()
+    b.close()
+
+  # {.testKind: tkEdgeCase, covers: "supersedes|flagsAfter".}
+  test "the version counter stops at its end, and a copied folder still agrees":
+    var
+      last: uint64 = 0xFFFFFFFF'u64 shl 8
+    check flagsAfter(0, 7).versionOf() == 1
+    check flagsAfter(last, 7).versionOf() == 0xFFFFFFFF'u64
+    check flagsAfter(0, 7, removed = true).isTombstone()
+    check supersedes(flagsAfter(0, 9), flagsAfter(0, 7), [1'u8], [2'u8])
+    check not supersedes(flagsAfter(0, 7), flagsAfter(0, 9), [2'u8], [1'u8])
+    check supersedes(flagsAfter(0, 7), flagsAfter(0, 7), [1'u8, 3], [1'u8, 2])
+    check not supersedes(flagsAfter(0, 7), flagsAfter(0, 7), [1'u8, 2], [1'u8, 2])
+
+  # {.testKind: tkEdgeCase, covers: "putRow".}
+  test "a hand-built change without a new version is refused, not lost later":
+    var
+      db = openGeist[Note](freshRoot("geist_t_handbuilt"), appConfig())
+      id = db.put(Note(noteId: 1, title: "a"))
+    expect ValueError:
+      db.putRow(Row(data: buildRow(db.entries.schema,
+        {"noteId": "1", "title": "b"}.toTable, db.sidecarStore, id).value))
+    db.putRow(Row(data: buildRow(db.entries.schema,
+      {"noteId": "1", "title": "b"}.toTable, db.sidecarStore, id, db.editFlags(id)).value))
+    check byId[Note](db, id).value.title == "b"
+    db.close()
+
 suite "databases without identity":
   # {.testKind: tkEdgeCase.}
   test "a telemetry preset stores no identity and says so":
