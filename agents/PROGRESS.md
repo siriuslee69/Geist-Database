@@ -1,4 +1,16 @@
-Commit Message: Migrate live records to a wider collection explicitly
+Commit Message: Box mode live (values in memory only) and boxjudge (who plays like a program)
+
+## 2026-12-13 Live boxes and the judge
+
+For Nebel's one-file apps (its PROGRESS, same day): game state and presence need no
+disk, and a finished match should say who to look at.
+
+- boxlive: a fifth mode. The newest value per key, refused when the name is another
+  writer's, `keepSeconds` beside `keepDays`, numbers never below the clock so a
+  reader's last number stays right after a restart.
+- boxjudge: rhythm (fast gap, spread) and agreement (vouched values) per writer of an
+  append box. No network, no meaning of the items.
+- test_box_live: 8 tests, in `nimble test` and `nimble testBoxes`.
 
 ## 2026-12-12 Plan
 

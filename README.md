@@ -1464,6 +1464,8 @@ S.closeShelf()
   boxlog            one append-only file per box; crashes and damage
   boxshelf          every box below a folder, what each owner uses
   box               put, fetch, get, take, acknowledge
+  boxlive           values kept in memory only: who is here, where is my ship
+  boxjudge          who filled this box like a program, who holds another state
   boxcopy           a log handed to another machine, record by record
   accounts          names, device keys, a login check
   grants, access    who may read or write which address

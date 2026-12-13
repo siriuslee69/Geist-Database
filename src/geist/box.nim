@@ -2,13 +2,13 @@
 ## Box <- put, fetch, take, acknowledge: every write decided right here
 ## ---------------------------------------------------------------------
 ##
-##   call         append      overwrite        queue        takeOnce
-##   -----------  ----------  ---------------  -----------  -------------
-##   putBoxItem   new key     version must     new key      new key
-##                only        match; +1                     (owner only)
-##   fetchBox...  after n     after n          after n      (owner only)
-##   takeBoxItem  --          --               --           oldest, deleted
-##   ackBoxItems  --          --               delete keys  --
+##   call         append     overwrite        queue        takeOnce         live
+##   -----------  ---------  ---------------  -----------  ---------------  ----------
+##   putBoxItem   new key    version must     new key      new key          newest wins,
+##                only       match; +1                     (owner only)     memory only
+##   fetchBox...  after n    after n          after n      (owner only)     after n
+##   takeBoxItem  --         --               --           oldest, deleted  --
+##   ackBoxItems  --         --               delete keys  --               --
 ##
 ## Every call checks the rule and the subject first. A refusal and a box that
 ## does not exist give the same answer.
@@ -47,6 +47,7 @@ import ./crypto/hashwidths
 import ./boxtypes
 import ./boxlog
 import ./boxshelf
+import ./boxlive
 import protocols/containers/answer
 
 export boxtypes, boxshelf
@@ -162,6 +163,8 @@ proc sweepOpen(S: BoxShelf, R: BoxRule, B: BoxFile, nowMs: uint64): int {.
   ## S/R/B/nowMs: expired items deleted. Returns how many.
   var
     old: seq[string] = @[]
+  if R.mode == bmLive:
+    return sweepLive(B, R, nowMs)
   if R.keepMs == 0'u64:
     return 0
   for key, s in B.index.pairs:
@@ -198,8 +201,8 @@ proc putError(R: BoxRule, B: BoxFile, subject, key: string, n: int,
   ## R/B/subject/key/n/expectVersion: "" when this put may go ahead.
   var
     exists: bool = B.index.hasKey(key)
-  if key.len == 0 or key.len > 256:
-    return "an item key is 1 to 256 characters"
+  if key.len == 0 or key.len > boxMaxKeyLen:
+    return "an item key is 1 to " & $boxMaxKeyLen & " characters"
   if n > R.maxItemBytes:
     return "the item is larger than this box allows (" & $R.maxItemBytes & " bytes)"
   if R.mode != bmOverwrite and exists:
@@ -283,6 +286,10 @@ proc putBoxItem*(S: BoxShelf, kind, id, subject, key: string,
     wrote: tuple[ok: bool, err: string] = (false, "")
   if not c.ok:
     return refuseBox()
+  if c.rule.mode == bmLive:
+    result = putLive(c.box, c.rule, subject, key, data, nowMs)
+    S.counters[boxName(kind, id)] = c.box.counter
+    return
   if sameAsStored(c.rule, c.box, subject, key, data):
     return resent(c.box, key)
   if c.box.index.len >= c.rule.maxItems:
@@ -340,6 +347,9 @@ proc fetchBoxItems*(S: BoxShelf, kind, id, subject: string, afterNumber: uint64,
   if not c.ok or (c.rule.mode == bmTakeOnce and subject != c.box.head.owner):
     return refuseBox()
   result = BoxResult(ok: true, number: c.box.counter, chainHead: c.box.chain)
+  if c.rule.mode == bmLive:
+    result.items = liveItems(c.box, c.rule, afterNumber, limit, nowMs)
+    return
   i = c.box.firstAfter(afterNumber)
   while i < c.box.numbers.len and result.items.len < limit:
     n = c.box.numbers[i]
@@ -366,6 +376,11 @@ proc getBoxItem*(S: BoxShelf, kind, id, subject, key: string, nowMs: uint64): Bo
   if not c.ok or (c.rule.mode == bmTakeOnce and subject != c.box.head.owner):
     return refuseBox()
   result = BoxResult(ok: true, number: c.box.counter, chainHead: c.box.chain)
+  if c.rule.mode == bmLive:
+    discard sweepLive(c.box, c.rule, nowMs)
+    if c.box.live.hasKey(key):
+      result.items = @[c.box.live[key]]
+    return
   if not c.box.index.hasKey(key) or expired(c.rule, c.box.index[key].atMs, nowMs):
     return
   got = readWholeItem(c.box, c.box.index[key])

@@ -20,6 +20,8 @@
 ##   queue     items wait until a reader acknowledges them, then they go
 ##   takeOnce  the owner fills it; a reader TAKES the oldest item, which is
 ##             gone in the same step, so no two readers get the same one
+##   live      the newest value per key, in memory only: nothing on the disk,
+##             gone with a restart (./boxlive)
 ## Def. 4 (blind): true = the writer sealed the items and this machine holds no
 ##   key for them. false = this machine may read them, and seals them at rest
 ##   when it was handed a key.
@@ -46,6 +48,8 @@ export trust
 const
   boxRefused* = "no such box, or not allowed"
     ## One answer for both, on purpose: nobody learns which boxes exist by asking.
+  boxMaxKeyLen* = 256
+    ## the longest name of an item
   boxInlineMax* = 64 * 1024
     ## an item at or above this size goes into its own file beside the log
   boxZeroHead* = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -59,7 +63,7 @@ type
     baOwner, baMembers, baWhitelist, baAnyone
 
   BoxMode* = enum
-    bmAppend, bmOverwrite, bmQueue, bmTakeOnce
+    bmAppend, bmOverwrite, bmQueue, bmTakeOnce, bmLive
 
   BoxAction* = enum
     bxCreate,
@@ -161,6 +165,8 @@ type
     numbers*: seq[uint64]
       ## numbers ever seen in this log, ascending; some may be gone
     keyOf*: Table[uint64, string]
+    live*: Table[string, BoxItem]
+      ## mode live only: the values, never on the disk
     chain*: string
     liveBytes*: int64
     reader*: File
@@ -243,8 +249,8 @@ proc validBoxId*(id: string): bool {.role: sanitizer, tag: "boxes".} =
 ## ---------------------------- rules from a file -----------------------------
 
 const
-  boxRuleKeys*: array[10, string] = ["owner", "read", "write", "mode", "blind",
-    "signed", "keepDays", "maxItemBytes", "maxItems", "maxPerWriter"]
+  boxRuleKeys*: array[11, string] = ["owner", "read", "write", "mode", "blind",
+    "signed", "keepDays", "keepSeconds", "maxItemBytes", "maxItems", "maxPerWriter"]
 
 proc defaultBoxRule*(name: string): BoxRule {.role: configurator, tag: "boxes|config".} =
   ## name: a kind. What every rule starts from.
@@ -274,6 +280,7 @@ proc parseBoxMode(s: string): tuple[ok: bool, v: BoxMode] {.role: parser.} =
   of "overwrite": result = (true, bmOverwrite)
   of "queue": result = (true, bmQueue)
   of "takeonce", "take-once": result = (true, bmTakeOnce)
+  of "live": result = (true, bmLive)
   else: result = (false, bmAppend)
 
 proc boxRuleWords(n: JsonNode, R: var BoxRule): string {.role: parser.} =
@@ -285,7 +292,7 @@ proc boxRuleWords(n: JsonNode, R: var BoxRule): string {.role: parser.} =
     m: tuple[ok: bool, v: BoxMode] = parseBoxMode(n.setting("mode", "append"))
   if not o.ok: return "owner must be account or space"
   if not r.ok or not w.ok: return "read and write must be owner, members, whitelist or anyone"
-  if not m.ok: return "mode must be append, overwrite, queue or takeOnce"
+  if not m.ok: return "mode must be append, overwrite, queue, takeOnce or live"
   R.owner = o.v
   R.read = r.v
   R.write = w.v
@@ -320,7 +327,8 @@ proc parseBoxRule*(name: string, n: JsonNode,
   complaint = boxRuleWords(n, result.value)
   result.value.blind = n.setting("blind", true)
   result.value.signed = n.setting("signed", false)
-  result.value.keepMs = uint64(n.setting("keepDays", 0)) * 86_400_000'u64
+  result.value.keepMs = uint64(max(0, n.setting("keepDays", 0))) * 86_400_000'u64 +
+    uint64(max(0, n.setting("keepSeconds", 0))) * 1_000'u64
   result.value.maxItemBytes = n.setting("maxItemBytes", result.value.maxItemBytes)
   result.value.maxItems = n.setting("maxItems", result.value.maxItems)
   result.value.maxPerWriter = n.setting("maxPerWriter", 0)

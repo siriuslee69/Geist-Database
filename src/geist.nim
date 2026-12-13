@@ -81,6 +81,7 @@ import ./geist/verify
 import ./geist/box
 import ./geist/boxlog
 import ./geist/boxcopy
+import ./geist/boxjudge
 import ./geist/accounts
 import ./geist/grants
 import ./geist/sidecarstream
@@ -98,7 +99,7 @@ export keyring
 export verify
 ## Boxes: the places that keep items for somebody, who may do what in them,
 ## and the accounts and grants that say who somebody is.
-export box, boxlog, boxcopy, accounts, grants
+export box, boxlog, boxcopy, boxjudge, accounts, grants
 ## Large values without holding them in memory; which files changed.
 export sidecarstream, folderscan
 export mapper

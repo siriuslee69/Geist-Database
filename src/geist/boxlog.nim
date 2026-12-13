@@ -295,7 +295,7 @@ proc makeBoxFile*(dir, name: string, atRest: BoxKey): BoxFile {.
   ## dir/name/atRest: an empty BoxFile; nothing on disk yet.
   result = BoxFile(dir: dir, name: name, atRest: atRest,
     chain: boxZeroHead, index: initTable[string, BoxSlot](),
-    keyOf: initTable[uint64, string]())
+    keyOf: initTable[uint64, string](), live: initTable[string, BoxItem]())
 
 proc createBoxFile*(B: BoxFile, H: BoxHead): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "boxes|storageIo|write".} =

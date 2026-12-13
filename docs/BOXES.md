@@ -14,13 +14,14 @@ not know whether the caller sits on this machine or came over a network.
 
 ╭⟢ 1. Definitions 🌊
 ├⟢ 2. Using it 🍣
-├⟢ 3. The four modes ✜
+├⟢ 3. The five modes ✜
 ├⟢ 4. The file, byte by byte ❧
 ├⟢ 5. What a crash can do ⚠️
 ├⟢ 6. Signed boxes ◈
 ├⟢ 7. Accounts and grants ✧
 ├⟢ 8. Copying a box to another machine 🐦‍🔥
-╰⟢ 9. Limits and open points 🔎
+├⟢ 9. Limits and open points 🔎
+╰⟢ 10. Judging how a box was filled 🧭
 
 ## 1. Definitions
 
@@ -62,7 +63,7 @@ for r in records:
 if S.flushShelf().ok: tellTheSender()
 ```
 
-## 3. The four modes
+## 3. The five modes
 
 ```text
 append     put "k1"  -> number 1          a key is WRITE-ONCE
@@ -77,6 +78,11 @@ queue      bob puts "r1"                  only the owner reads, the owner says
 takeOnce   owner puts k1, k2              a reader TAKES the oldest; it is gone
            bob takes -> k1                durably before it is handed out
            carol takes -> k2
+
+live       put "ship/bob" (3,4)           the newest value per key, in memory only;
+           put "ship/bob" (3,5)           nothing on the disk, gone with a restart.
+           alice puts "ship/bob"          refused: a name is its writer's until it expires
+                                          (`keepSeconds`); the owner may replace any
 ```
 
 A refusal and a box that does not exist give the same words: `no such box, or not allowed`.
@@ -182,7 +188,34 @@ sent the log from the start.
   `keepMs`, `maxPerWriter` per kind. What sits in my mailbox counts against me, so
   a box that anyone may write to should set `maxPerWriter`: it is how many live
   items one writer other than the owner may have there.
+- A live box holds at most 4 MiB of values and `maxItems` names. It empties when the
+  program stops, and when the shelf closes it to make room (512 boxes stay open).
 - All live keys of a box are held in memory, about 150 bytes each. A million items
   in one box is about 150 MB while that box is open.
 - A log is read once, whole, when its box opens.
 - After a crash, usage counts dead bytes until the log is next rewritten.
+## 10. Judging how a box was filled
+
+An append box already is a replay: who wrote, in which order, and when it arrived by
+THIS machine's clock. `judgeItems` (or `judgeBox`, for a box on a shelf) reads that and
+gives one line per writer. It does not know what an item means.
+
+```text
+  measure     how it is made                              flag when
+  ──────────  ──────────────────────────────────────────  ─────────────────────────────
+  fast gap    one in ten gaps of this writer is shorter   "fast"       below minGapMs
+  spread      width of the middle half of the gaps,       "steady"     below
+                divided by the middle gap                                minSpreadPercent
+  disagreed   items  agree/<what>/<value>/<writer>        "disagrees"  more than
+                that differ from what most writers said                  maxDisagree
+```
+
+Example: three players each vouch for the hash of the game's state at tick 4200.
+
+```text
+  agree/4200/9f3c/alice   agree/4200/9f3c/carol   agree/4200/77aa/bob  ->  bob disagrees
+```
+
+With two writers who say different things nobody is blamed: there is no majority.
+A flag is a reason to look, not a verdict: a line that was down delivers many items at
+once, and that reads as fast.

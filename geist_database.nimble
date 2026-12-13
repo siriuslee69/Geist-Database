@@ -163,7 +163,7 @@ task testApiSurface, "Run the collection, seek, column storage and table file te
     "test_column_storage", "test_tabletext"])
 
 task testBoxes, "Run the box, account, grant, streaming and folder scan tests, and the signed-note tests boxes build on":
-  runTestFiles(["test_box", "test_box_signed", "test_box_copy", "test_accounts",
+  runTestFiles(["test_box", "test_box_live", "test_box_signed", "test_box_copy", "test_accounts",
     "test_grants", "test_sidecar_stream", "test_folderscan", "test_trust"])
 
 # ---------------------------------------------------------------------
