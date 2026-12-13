@@ -331,10 +331,11 @@ proc pruneNumbers(B: BoxFile) {.role: actor, inline.} =
   B.numbers = kept
 
 proc fetchBoxItems*(S: BoxShelf, kind, id, subject: string, afterNumber: uint64,
-    limit: int, nowMs: uint64): BoxResult {.role: dataFetcher,
+    limit: int, nowMs: uint64, maxBytes: int = high(int)): BoxResult {.role: dataFetcher,
     tag: "boxes|appApi|storageIo|read".} =
   ## S/kind/id/subject: who reads where.
   ## afterNumber/limit: items numbered above this, oldest first, at most `limit`.
+  ## maxBytes: no further item once the answer weighs this much; one item always comes.
   ## `number` in the answer is the newest number in the box. An item that fails
   ## its check is left out and noted for the operator.
   var
@@ -344,6 +345,7 @@ proc fetchBoxItems*(S: BoxShelf, kind, id, subject: string, afterNumber: uint64,
     n: uint64 = 0
     slot: BoxSlot = BoxSlot()
     got: tuple[ok: bool, item: BoxItem] = (false, BoxItem())
+    weight: int = 0
   if not c.ok or (c.rule.mode == bmTakeOnce and subject != c.box.head.owner):
     return refuseBox()
   result = BoxResult(ok: true, number: c.box.counter, chainHead: c.box.chain)
@@ -351,7 +353,7 @@ proc fetchBoxItems*(S: BoxShelf, kind, id, subject: string, afterNumber: uint64,
     result.items = liveItems(c.box, c.rule, afterNumber, limit, nowMs)
     return
   i = c.box.firstAfter(afterNumber)
-  while i < c.box.numbers.len and result.items.len < limit:
+  while i < c.box.numbers.len and result.items.len < limit and weight < maxBytes:
     n = c.box.numbers[i]
     i = i + 1
     if not c.box.keyOf.hasKey(n):
@@ -364,6 +366,7 @@ proc fetchBoxItems*(S: BoxShelf, kind, id, subject: string, afterNumber: uint64,
       noteBoxDamage(c.box.name & ": item " & $n & " is damaged")
       continue
     result.items.add(got.item)
+    weight = weight + got.item.data.len + got.item.label.len
 
 proc getBoxItem*(S: BoxShelf, kind, id, subject, key: string, nowMs: uint64): BoxResult {.
     role: dataFetcher, tag: "boxes|appApi|storageIo|read".} =
@@ -452,6 +455,15 @@ proc boxCounter*(S: BoxShelf, kind, id: string): uint64 {.role: parser,
   got = S.boxOf(kind, id)
   if got.found:
     result = got.box.counter
+
+proc boxOwner*(S: BoxShelf, kind, id: string): string {.role: parser,
+    tag: "boxes|appApi".} =
+  ## S/kind/id: whose box this is, "" when there is none. For the program that holds
+  ## the shelf; it asks no permission, so never hand it to a stranger.
+  var
+    got: tuple[found: bool, box: BoxFile] = S.boxOf(kind, id)
+  if got.found:
+    result = got.box.head.owner
 
 proc boxEntryFields*(boxKind, boxId, signer: string, data: openArray[uint8],
     prev: string, sentAt: int64): seq[tuple[key, value: string]] {.role: helper,

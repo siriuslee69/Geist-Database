@@ -463,3 +463,16 @@ suite "many writes":
     S = S.reopen()
     check S.fetchBoxItems("chat", "c", "alice", 0, 100, T).items.len == 50
     S.closeShelf()
+
+suite "answer size":
+  # {.testKind: tkEdgeCase, covers: "fetchBoxItems|boxOwner".}
+  test "an answer stops at its byte limit, and one item always comes":
+    var S = fresh("weight")
+    check S.createBox("chat", "c1", "alice").ok
+    for k in ["a", "b", "c"]:
+      check S.putBoxItem("chat", "c1", "alice", k, newSeq[uint8](100), 0, T).ok
+    check S.fetchBoxItems("chat", "c1", "alice", 0, 10, T, 150).items.len == 2
+    check S.fetchBoxItems("chat", "c1", "alice", 0, 10, T, 1).items.len == 1
+    check S.boxOwner("chat", "c1") == "alice"
+    check S.boxOwner("chat", "none") == ""
+    S.closeShelf()
