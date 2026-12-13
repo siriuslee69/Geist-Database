@@ -60,6 +60,14 @@ proc builtInTextOf(path: string): tuple[found: bool, text: string] {.role: parse
     if x.name == extractFilename(path):
       return (true, x.text)
 
+proc tomlText*(text, where: string): Answer[JsonNode] {.role: parser,
+    tag: "config|parsing".} =
+  ## text: TOML. where: what to call it in an error. Never raises.
+  try:
+    result = answer(parseTomlNode(text))
+  except CatchableError as exc:
+    result = Answer[JsonNode](ok: false, value: newJObject(), err: where & ": " & exc.msg)
+
 proc tomlOf*(path: string): Answer[JsonNode] {.
     role: parser, tag: "config|parsing|read".} =
   ## path: a TOML file, or nothing.
@@ -73,15 +81,12 @@ proc tomlOf*(path: string): Answer[JsonNode] {.
   var
     built: tuple[found: bool, text: string] = builtInTextOf(path)
   if not fileExists(path) and built.found:
-    try:
-      return answer(parseTomlNode(built.text))
-    except CatchableError as exc:
-      return Answer[JsonNode](ok: false, value: newJObject(), err: "built-in " & path & ": " & exc.msg)
+    return tomlText(built.text, "built-in " & path)
   if not fileExists(path):
     return answer(newJObject())
   try:
-    result = answer(parseTomlNode(readFile(path)))
-  except CatchableError as exc:
+    result = tomlText(readFile(path), path)
+  except IOError as exc:
     result = Answer[JsonNode](ok: false, value: newJObject(), err: path & ": " & exc.msg)
 
 proc section*(n: JsonNode, name: string): JsonNode {.role: parser,
