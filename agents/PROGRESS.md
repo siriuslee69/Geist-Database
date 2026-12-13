@@ -1,4 +1,30 @@
-Commit Message: One answer shape, flat routines, nothing unused
+Commit Message: The byte and command helpers come from Fylgia; a damaged key file is an answer
+
+## 2026-12-13 Shared helpers, and key files cut short
+
+`textBytes`, `bytesText`, `textOfBytes`, `hexText`, `putLE`, `getLE`, `getBytes`, `getSized`,
+`putSized`, `addU16/32/64`, `getU16/32/64`, `addBytes` and `readText` are gone. Fylgia's
+`protocols/io/le_bytes` has one of each, and `geist/types` hands it on:
+
+```text
+  before                          now
+  ------------------------------  -------------------------------------------
+  textBytes, bytesText            stringToBytes, bytesToString
+  hexText                         hexOf
+  putLE, getLE, getBytes          addLE, takeLE, takeBytes
+  putSized, getSized              addSized, takeText
+  addU32, getU32 (16, 64)         appendU32Le, readU32Le
+  x.addBytes(B), readText(A, o)   x.add(B), takeText(A, o, 4)
+```
+
+The command line takes its table and its password reading from `protocols/io/cli_words`
+(`GeistCommand` is `Command[proc(o: Options)]`).
+
+Found on the way: a `.keys` file cut short ended the program with an IndexDefect, and so did
+a ledger whose lengths were changed (its hash has no key, anyone can write a fitting one).
+Both now answer "damaged: ...". test_keys_backup cuts both files at every byte.
+
+Checked: nimble test 548 OK, runExamples exit 0, the gate prints only the unpushed pin.
 
 ## 2026-12-13 Otter's list worked off
 

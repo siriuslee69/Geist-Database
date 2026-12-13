@@ -107,19 +107,6 @@ proc initSidecarStore*(root: string,
     roots.add root
   result = initSidecarRoots(roots, threshold, hash)
 
-proc hexOf(A: openArray[uint8]): string {.role: helper,
-    tag: "formatting|sidecar".} =
-  ## A: hash bytes rendered as lowercase hex.
-  const
-    H = "0123456789abcdef"
-  var
-    i: int = 0
-  result = newString(A.len * 2)
-  while i < A.len:
-    result[i * 2] = H[int(A[i] shr 4)]
-    result[i * 2 + 1] = H[int(A[i] and 0x0F'u8)]
-    i = i + 1
-
 proc sidecarLocator*(A: openArray[uint8]): string {.role: helper,
     tag: "sidecar|storageIo".} =
   ## A: content hash whose two-level fan-out path is returned.
@@ -298,7 +285,7 @@ proc locatorText*(l: SidecarLocator): string {.role: helper,
   ## l: the locator as text, with its digest last (see textfile.nim).
   var
     pairs: seq[tuple[key, value: string]] = @[
-      ("geist-locator", "1"), ("kind", l.kind), ("hash", hexText(l.hash)),
+      ("geist-locator", "1"), ("kind", l.kind), ("hash", hexOf(l.hash)),
       ("size", $l.size), ("name", l.name), ("target", l.target)]
   result = renderFile(pairs)
 
@@ -420,27 +407,27 @@ proc readProvided*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
     check: ByteSeq = @[]
     path: string = s.storedAt(r.refLocator() & noteSuffix)
   if path.len > 0 and s.trustErr.len > 0:
-    result.err = "the note beside payload " & hexText(r.hash)[0 .. 15] &
+    result.err = "the note beside payload " & hexOf(r.hash)[0 .. 15] &
       "... cannot be checked: " & s.trustErr
     return
   if path.len > 0:
     parsed = parseNote(readFile(path))
     if not parsed.ok:
-      result.err = "the note beside payload " & hexText(r.hash)[0 .. 15] &
+      result.err = "the note beside payload " & hexOf(r.hash)[0 .. 15] &
         "... cannot be trusted: " & parsed.err
       return
     if parsed.value.hash != r.hash:
-      result.err = "the note beside payload " & hexText(r.hash)[0 .. 15] &
+      result.err = "the note beside payload " & hexOf(r.hash)[0 .. 15] &
         "... names another payload"
       return
     note = parsed.value
     trust = trustOf(note, s.trust)
   if trust == ntBad:
-    result.err = "the note for payload " & hexText(r.hash)[0 .. 15] &
+    result.err = "the note for payload " & hexOf(r.hash)[0 .. 15] &
       "... has a signature that does not verify under the trusted keys"
     return
   if trust != ntSigned and not s.trustUnsigned:
-    result.err = "payload " & hexText(r.hash)[0 .. 15] & "... has no trusted " &
+    result.err = "payload " & hexOf(r.hash)[0 .. 15] & "... has no trusted " &
       "signature, and unsafe retrieval is off ([default] unsafeRetrieval)"
     return
   if gSidecarProvider.isNil:
@@ -448,7 +435,7 @@ proc readProvided*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
       result.err = "the payload is held elsewhere (its note is " & path &
         "), and no provider is installed to fetch it"
     else:
-      result.err = "sidecar payload is missing: " & hexText(r.hash)[0 .. 15] &
+      result.err = "sidecar payload is missing: " & hexOf(r.hash)[0 .. 15] &
         "... and no provider is installed to supply it"
     return
   got = gSidecarProvider(s, r.hash, note, trust)
@@ -458,7 +445,7 @@ proc readProvided*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
   check = geistHash(s.hash, got.value, r.hash.len)
   if not constantTimeEq(check, r.hash):
     result.err = "the provider returned bytes that fail hash verification for " &
-      hexText(r.hash)[0 .. 15] & "..."
+      hexOf(r.hash)[0 .. 15] & "..."
     return
   if trust != ntSigned:
     gUnsafeReads = gUnsafeReads + 1'u32

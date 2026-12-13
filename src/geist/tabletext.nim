@@ -213,7 +213,7 @@ proc binaryLiteral*(A: openArray[uint8], form: BinaryForm): string {.
     i: int = 0
   result = "\""
   if form == bfHex:
-    result.add toHex(bytesText(A)).toLowerAscii()
+    result.add toHex(bytesToString(A)).toLowerAscii()
   while form == bfEscaped and i < A.len:
     result.add escapedByte(A[i])
     i = i + 1
@@ -239,7 +239,7 @@ proc decodeBinary*(s: string, form: BinaryForm): Answer[ByteSeq] {.
   if s.len mod 2 != 0:
     return refuse[ByteSeq]("hex text has an odd number of letters")
   try:
-    result = answer(textBytes(parseHexStr(s)))
+    result = answer(stringToBytes(parseHexStr(s)))
   except ValueError:
     result = refuse[ByteSeq]("not hex: '" & s & "'")
 
@@ -283,7 +283,7 @@ proc plainCell(s: Schema, A: openArray[uint8], offsets: seq[int],
   of skFloat:
     result = $cast[float64](s.u64At(A, offsets, slot))
   of skText, skBytes, skSealed, skRef:
-    result = bytesText(s.resolve(A, offsets, slot, store))
+    result = bytesToString(s.resolve(A, offsets, slot, store))
   of skNull:
     result = ""
 
@@ -295,7 +295,7 @@ proc plainLiteral(s: Schema, slot: int, text: string,
     result = if s.isIdSlot(slot): quoteToml(text) else: text
   of skFloat: result = numberLiteral(text)
   of skText: result = quoteToml(text)
-  of skBytes, skSealed, skRef: result = binaryLiteral(textBytes(text), form)
+  of skBytes, skSealed, skRef: result = binaryLiteral(stringToBytes(text), form)
   of skNull: result = "\"\""
 
 proc sealedLiteral(name, text: string, form: BinaryForm,
@@ -304,8 +304,8 @@ proc sealedLiteral(name, text: string, form: BinaryForm,
   ## name/text: the column and the cell's plain text (Def. 3).
   ## form/key: how to write the sealed bytes, and what seals them.
   var
-    blob: Answer[ByteSeq] = sealWithKey(key, textBytes(text),
-      textBytes(sealContext & name))
+    blob: Answer[ByteSeq] = sealWithKey(key, stringToBytes(text),
+      stringToBytes(sealContext & name))
   if not blob.ok:
     return refuse[string]("sealing '" & name & "': " & blob.err)
   result = answer(binaryLiteral(blob.value, form))

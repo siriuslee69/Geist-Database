@@ -98,10 +98,10 @@ proc addRow(R: var ColumnRegions, s: Schema, row: openArray[uint8],
     offsets: seq[int] = fieldOffsets(s, row)
     span: tuple[at, len: int] = (0, 0)
     j: int = 0
-  R.header.addBytes row[0 ..< headerBytes]
+  R.header.add row[0 ..< headerBytes]
   while j < s.slots.len:
     span = columnSpan(s, row, offsets, j)
-    R.region[j].addBytes row[span.at ..< span.at + span.len]
+    R.region[j].add row[span.at ..< span.at + span.len]
     if not R.dense[j]:
       R.ends[j].add uint32(R.region[j].len)
     j = j + 1
@@ -110,8 +110,8 @@ proc regionBytes(R: ColumnRegions, j: int): ByteSeq {.role: truthBuilder,
     tag: "db|write".} =
   ## R/j: column j as it is stored -- its offset table first when varying.
   for o in R.ends[j]:
-    result.addU32 o
-  result.addBytes R.region[j]
+    result.appendU32Le o
+  result.add R.region[j]
 
 proc prologue(s: Schema, rowCount: uint32, headerBytes: int,
     generation: uint64): ByteSeq {.role: truthBuilder, tag: "db|write".} =
@@ -123,23 +123,23 @@ proc prologue(s: Schema, rowCount: uint32, headerBytes: int,
     schemaBytes: ByteSeq = encodeSchema(s)
   for c in transposedMagic:
     result.add uint8(c)
-  result.addU16 transposedVersion
-  result.addU64 generation
-  result.addU32 rowCount
-  result.addU32 uint32(headerBytes)
-  result.addU32 uint32(s.slots.len)
-  result.addU32 uint32(schemaBytes.len)
-  result.addBytes schemaBytes
+  result.appendU16Le transposedVersion
+  result.appendU64Le generation
+  result.appendU32Le rowCount
+  result.appendU32Le uint32(headerBytes)
+  result.appendU32Le uint32(s.slots.len)
+  result.appendU32Le uint32(schemaBytes.len)
+  result.add schemaBytes
 
 proc addDirectoryEntry(A: var ByteSeq, at: uint64, len: int, dense: bool,
     width: uint32) {.role: dataWriter, inline, tag: "db|write".} =
   ## A/at/len/dense/width: one directory entry, 21 bytes:
   ##
   ##   | u64 at | u64 len | u8 dense | u32 width |
-  A.addU64 at
-  A.addU64 uint64(len)
+  A.appendU64Le at
+  A.appendU64Le uint64(len)
   A.add (if dense: 1'u8 else: 0'u8)
-  A.addU32 width
+  A.appendU32Le width
 
 proc writeTransposed*(path: string, C: ClusterBuild,
     generation: uint64): tuple[ok: bool, err: string] {.role: dataWriter,
@@ -179,9 +179,9 @@ proc writeTransposed*(path: string, C: ClusterBuild,
   for j in 0 ..< s.slots.len:
     blob.addDirectoryEntry(at, bodies[j].len, R.dense[j], s.slots[j].width)
     at = at + uint64(bodies[j].len)
-  blob.addBytes R.header
+  blob.add R.header
   for body in bodies:
-    blob.addBytes body
+    blob.add body
   try:
     if path.parentDir().len > 0:
       createDir(path.parentDir())

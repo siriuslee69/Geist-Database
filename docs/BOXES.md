@@ -141,7 +141,7 @@ Rule `signed = true`. Each item carries a label signed with a key the box holds.
 
 ```text
 fields = boxEntryFields("archive", "alice", "phone", data, prev, sentAt)
-label  = renderNote(fields, "dilithium65:" & hexText(signature of noteSignedText(fields)))
+label  = renderNote(fields, "dilithium65:" & hexOf(signature of noteSignedText(fields)))
 ```
 
 ```text

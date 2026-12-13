@@ -106,7 +106,7 @@ proc isExternal*(s: Schema, A: openArray[uint8], offsets: seq[int],
     return false
   case s.slots[slot].column
   of colVariable:
-    result = (A.getU32(offsets[slot]) and varExternalFlag) != 0'u32
+    result = (A.readU32Le(offsets[slot]) and varExternalFlag) != 0'u32
   of colCapped:
     result = s.hasCapped() and bitGet(A, s.cappedBase(), slot)
   of colFixed:
@@ -187,7 +187,7 @@ proc writeFixed(W: var RowWriter, sl: Slot, A: openArray[uint8]): bool {.
   ## Too wide: refused (opError) or cut to the width and counted
   ## (opTruncate) -- never silently.
   if uint32(A.len) <= sl.width:
-    W.body.addBytes(A)
+    W.body.add(A)
     W.padTo(int(sl.width) - A.len)
     return true
   if sl.onOverflow == opError:
@@ -195,7 +195,7 @@ proc writeFixed(W: var RowWriter, sl: Slot, A: openArray[uint8]): bool {.
       $sl.width & " B and cannot hold " & $A.len & " B; widen it, make " &
       "it colCapped or colVariable, or set onOverflow = opTruncate"
     return false
-  W.body.addBytes(A.toOpenArray(0, int(sl.width) - 1))
+  W.body.add(A.toOpenArray(0, int(sl.width) - 1))
   W.truncated = W.truncated + 1'u32
   W.truncatedIn.add W.schema.nameOf(sl.nameId)
   result = true
@@ -212,8 +212,8 @@ proc writeCapped(W: var RowWriter, sl: Slot, A: openArray[uint8]): bool {.
     keep: int = 0
   if uint32(A.len) + uint32(cappedLengthBytes) <= sl.width and
       not W.store.shouldExternalise(A.len):
-    W.body.addU16(uint16(A.len))
-    W.body.addBytes(A)
+    W.body.appendU16Le(uint16(A.len))
+    W.body.add(A)
     W.padTo(int(sl.width) - cappedLengthBytes - A.len)
     return true
   if not W.store.canEscape():
@@ -222,8 +222,8 @@ proc writeCapped(W: var RowWriter, sl: Slot, A: openArray[uint8]): bool {.
     # same way a fixed column does: cut and counted, or refused.
     if sl.onOverflow == opTruncate:
       keep = int(sl.width) - cappedLengthBytes
-      W.body.addU16(uint16(keep))
-      W.body.addBytes(A.toOpenArray(0, keep - 1))
+      W.body.appendU16Le(uint16(keep))
+      W.body.add(A.toOpenArray(0, keep - 1))
       W.padTo(int(sl.width) - cappedLengthBytes - keep)
       W.truncated = W.truncated + 1'u32
       W.truncatedIn.add W.schema.nameOf(sl.nameId)
@@ -241,7 +241,7 @@ proc writeCapped(W: var RowWriter, sl: Slot, A: openArray[uint8]): bool {.
     return false
   W.head.bitSet(W.schema.cappedBase(), W.cursor)
   W.externalised = W.externalised + 1'u32
-  W.body.addBytes(encoded)
+  W.body.add(encoded)
   W.padTo(int(sl.width) - encoded.len)
   result = true
 
@@ -274,13 +274,13 @@ proc writeColumn*(W: var RowWriter, A: openArray[uint8]) {.role: dataWriter,
       # At or above the sidecar threshold: the value goes to the sidecar and the
       # column keeps a flagged length and the reference (see varExternalFlag).
       encoded = encodeRef(W.store.putSidecar(@A))
-      W.body.addU32(varExternalFlag or uint32(encoded.len))
-      W.body.addBytes(encoded)
+      W.body.appendU32Le(varExternalFlag or uint32(encoded.len))
+      W.body.add(encoded)
       W.externalised = W.externalised + 1'u32
     else:
-      W.body.addU32(uint32(A.len))
+      W.body.appendU32Le(uint32(A.len))
       # otter: door reread The zero check selects storage policy. Inline values retain their exact bytes.
-      W.body.addBytes(A)
+      W.body.add(A)
   of colFixed:
     written = W.writeFixed(sl, A)
   of colCapped:
@@ -318,7 +318,7 @@ proc finish*(W: RowWriter): ByteSeq {.role: truthBuilder,
     tag: "codecBoundary|db|write".} =
   ## W: writer whose bitmaps and body are joined into the stored row.
   result = W.head
-  result.addBytes(W.body)
+  result.add(W.body)
 
 ## ------------------------------ reading -----------------------------
 
@@ -341,7 +341,7 @@ proc fieldOffsets*(s: Schema, A: openArray[uint8]): seq[int] {.role: parser,
       result[i] = o
       case s.slots[i].column
       of colVariable:
-        n = int(A.getU32(o) and varLengthMask)
+        n = int(A.readU32Le(o) and varLengthMask)
         o = o + varLengthBytes + n
       of colFixed, colCapped:
         o = o + int(s.slots[i].width)
@@ -364,7 +364,7 @@ proc stepColumn(s: Schema, A: openArray[uint8], i, o: int): tuple[o: int,
     if at + varLengthBytes > A.len:
       return (0, "column '" & s.nameOf(s.slots[i].nameId) &
         "' has no room for its length prefix")
-    at = at + varLengthBytes + int(A.getU32(at) and varLengthMask)
+    at = at + varLengthBytes + int(A.readU32Le(at) and varLengthMask)
   of colFixed, colCapped:
     at = at + int(s.slots[i].width)
   if at > A.len:
@@ -419,7 +419,7 @@ proc rawAt*(s: Schema, A: openArray[uint8], offsets: seq[int],
   o = offsets[slot]
   case s.slots[slot].column
   of colVariable:
-    n = int(A.getU32(o) and varLengthMask)
+    n = int(A.readU32Le(o) and varLengthMask)
     o = o + varLengthBytes
   of colFixed:
     n = int(s.slots[slot].width)
@@ -427,7 +427,7 @@ proc rawAt*(s: Schema, A: openArray[uint8], offsets: seq[int],
     if s.isExternal(A, offsets, slot):
       n = int(s.slots[slot].width)
     else:
-      n = int(A.getU16(o))
+      n = int(A.readU16Le(o))
       o = o + cappedLengthBytes
   result = newSeq[uint8](n)
   while i < n:
@@ -463,7 +463,7 @@ proc u64At*(s: Schema, A: openArray[uint8], offsets: seq[int],
   if offsets[slot] < 0:
     return 0'u64
   if s.slots[slot].column == colFixed and s.slots[slot].width == 8:
-    return A.getU64(offsets[slot])
+    return A.readU64Le(offsets[slot])
   raw = s.rawAt(A, offsets, slot)
   while i < raw.len and i < 8:
     result = result or (uint64(raw[i]) shl (i * 8))

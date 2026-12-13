@@ -25,6 +25,7 @@ import std/[algorithm, os, strutils, tables, times]
 import tyr/hashes/blake3 as tyr_blake3
 
 import runePragmas
+import protocols/io/le_bytes
 import ./textfile
 
 type
@@ -75,7 +76,7 @@ proc hashOfEntry(path, name: string, size, mtimeMs: int64,
   if known.hasKey(name) and known[name].size == size and known[name].mtimeMs == mtimeMs:
     result.hash = known[name].hash
     return
-  result.hash = hexText(blake3HashFile(path, 32))
+  result.hash = hexOf(blake3HashFile(path, 32))
 
 proc diffEntries(entries: seq[FolderEntry], known: Table[string, FolderEntry]): seq[
     FolderChange] {.role: parser.} =

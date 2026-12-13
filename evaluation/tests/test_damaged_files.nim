@@ -56,12 +56,12 @@ proc firstSlotAt(A: openArray[uint8], at: int): int {.role: parser.} =
   ## starts: past the type name, the field names, autoCollapse and the
   ## slot count (see `encodeSchema`).
   var
-    o: int = at + 4 + int(A.getU32(at))
-    names: int = int(A.getU32(o))
+    o: int = at + 4 + int(A.readU32Le(at))
+    names: int = int(A.readU32Le(o))
     i: int = 0
   o = o + 4
   while i < names:
-    o = o + 4 + int(A.getU32(o))
+    o = o + 4 + int(A.readU32Le(o))
     i = i + 1
   result = o + 1 + 4
 

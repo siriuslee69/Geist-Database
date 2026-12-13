@@ -60,12 +60,12 @@ suite "live":
     var
       S: BoxShelf = fresh("newest")
       first: uint64 = 0
-    check S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("3,4"), 0, T).ok
+    check S.putBoxItem("here", "room", "bob", "ship/bob", stringToBytes("3,4"), 0, T).ok
     first = S.boxCounter("here", "room")
-    check S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("3,5"), 0, T).ok
+    check S.putBoxItem("here", "room", "bob", "ship/bob", stringToBytes("3,5"), 0, T).ok
     check S.boxCounter("here", "room") > first
     check S.fetchBoxItems("here", "room", "alice", first, 10, T).items.len == 1
-    check S.getBoxItem("here", "room", "alice", "ship/bob", T).items[0].data == textBytes("3,5")
+    check S.getBoxItem("here", "room", "alice", "ship/bob", T).items[0].data == stringToBytes("3,5")
     S.closeShelf()
 
   # {.testKind: tkEdgeCase, covers: "putLive|liveError".}
@@ -73,26 +73,26 @@ suite "live":
     var
       S: BoxShelf = fresh("whose")
       i: int = 0
-    check S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("1"), 0, T).ok
-    check S.putBoxItem("here", "room", "alice", "ship/bob", textBytes("2"), 0, T).ok   # the box's owner
-    check not S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("3"), 0, T).ok
-    check S.putBoxItem("here", "room", "carol", "x", textBytes("1"), 0, T).err == boxRefused
-    check not S.putBoxItem("here", "room", "bob", "", textBytes("1"), 0, T).ok
-    check not S.putBoxItem("here", "room", "bob", repeat('k', 300), textBytes("1"), 0, T).ok
+    check S.putBoxItem("here", "room", "bob", "ship/bob", stringToBytes("1"), 0, T).ok
+    check S.putBoxItem("here", "room", "alice", "ship/bob", stringToBytes("2"), 0, T).ok   # the box's owner
+    check not S.putBoxItem("here", "room", "bob", "ship/bob", stringToBytes("3"), 0, T).ok
+    check S.putBoxItem("here", "room", "carol", "x", stringToBytes("1"), 0, T).err == boxRefused
+    check not S.putBoxItem("here", "room", "bob", "", stringToBytes("1"), 0, T).ok
+    check not S.putBoxItem("here", "room", "bob", repeat('k', 300), stringToBytes("1"), 0, T).ok
     check not S.putBoxItem("here", "room", "bob", "big", newSeq[uint8](65), 0, T).ok
     while i < 3:
-      check S.putBoxItem("here", "room", "bob", "n" & $i, textBytes("1"), 0, T).ok
+      check S.putBoxItem("here", "room", "bob", "n" & $i, stringToBytes("1"), 0, T).ok
       i = i + 1
-    check "full" in S.putBoxItem("here", "room", "bob", "n9", textBytes("1"), 0, T).err
+    check "full" in S.putBoxItem("here", "room", "bob", "n9", stringToBytes("1"), 0, T).err
     S.closeShelf()
 
   # {.testKind: tkEdgeCase, covers: "sweepLive|liveItems|sweepBox".}
   test "a value expires, and its name is free again":
     var
       S: BoxShelf = fresh("expire")
-    check S.putBoxItem("here", "room", "alice", "seat", textBytes("a"), 0, T).ok
+    check S.putBoxItem("here", "room", "alice", "seat", stringToBytes("a"), 0, T).ok
     check S.fetchBoxItems("here", "room", "bob", 0, 10, T + 10_001'u64).items.len == 0
-    check S.putBoxItem("here", "room", "bob", "seat", textBytes("b"), 0, T + 10_001'u64).ok
+    check S.putBoxItem("here", "room", "bob", "seat", stringToBytes("b"), 0, T + 10_001'u64).ok
     check S.sweepBox("here", "room", T + 30_000'u64) == 1
     S.closeShelf()
 
@@ -104,13 +104,13 @@ suite "live":
       size: int64 = getFileSize(dir / "here" / "room" / "box.log")
       last: uint64 = 0
       again: Answer[BoxShelf] = default(Answer[BoxShelf])
-    last = S.putBoxItem("here", "room", "alice", "k", textBytes("v"), 0, T).number
+    last = S.putBoxItem("here", "room", "alice", "k", stringToBytes("v"), 0, T).number
     S.closeShelf()
     check getFileSize(dir / "here" / "room" / "box.log") == size
     again = openShelf(dir, [rule("here", bmLive)])
     check again.ok
     check again.value.fetchBoxItems("here", "room", "bob", 0, 10, T).items.len == 0
-    check again.value.putBoxItem("here", "room", "alice", "k", textBytes("v"), 0, T + 5).number > last
+    check again.value.putBoxItem("here", "room", "alice", "k", stringToBytes("v"), 0, T + 5).number > last
     again.value.closeShelf()
 
 suite "judge":
@@ -161,7 +161,7 @@ suite "judge":
     var
       S: BoxShelf = fresh("judged")
       got: Answer[seq[WriterRhythm]] = default(Answer[seq[WriterRhythm]])
-    check S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("3,4"), 0, T).ok
+    check S.putBoxItem("here", "room", "bob", "ship/bob", stringToBytes("3,4"), 0, T).ok
     got = S.judgeBox("here", "room", "alice", T)
     check got.ok and got.value.len == 1 and got.value[0].writer == "bob"
     check not S.judgeBox("here", "room", "mallory", T).ok

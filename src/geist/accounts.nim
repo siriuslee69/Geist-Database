@@ -86,8 +86,8 @@ proc validAccountName*(s: string): bool {.role: sanitizer, tag: "accounts".} =
 
 proc rowJson(R: AccountRow): string {.role: dataWriter.} =
   ## R: as text, for the log.
-  result = $(%*{"id": R.id, "name": R.name, "auth": hexText(R.authHash),
-    "settings": hexText(R.settings), "master": hexText(R.sealedMaster),
+  result = $(%*{"id": R.id, "name": R.name, "auth": hexOf(R.authHash),
+    "settings": hexOf(R.settings), "master": hexOf(R.sealedMaster),
     "keys": R.keys, "at": $R.createdMs, "off": R.disabled})
 
 proc rowOf(s: string): AccountRow {.role: parser.} =
@@ -134,7 +134,7 @@ proc replayRows(A: Accounts) {.role: truthBuilder.} =
     got = readWholeItem(A.log, slot)
     if not got.ok:
       raise newException(IOError, "the account " & key & " is damaged")
-    A.remember(rowOf(textOfBytes(got.item.data)))
+    A.remember(rowOf(bytesToString(got.item.data)))
 
 proc accountsRule(): BoxRule {.role: configurator.} =
   ## The kind of the one box that holds the accounts.
@@ -188,7 +188,7 @@ proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): tuple[ok: bool, err: st
   ## A/R/nowMs: the newest state of one account, durably.
   var
     item: BoxItem = BoxItem(key: R.name, number: A.log.counter + 1'u64, version: 1'u64,
-      writer: "system", atMs: nowMs, data: textBytes(rowJson(R)))
+      writer: "system", atMs: nowMs, data: stringToBytes(rowJson(R)))
   try:
     appendFrame(A.log, brItem, encodeItem(item))
     result = A.shelf.commitBox(A.log)
@@ -199,7 +199,7 @@ proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): tuple[ok: bool, err: st
 
 proc decoyId(A: Accounts, name: string): string {.role: helper.} =
   ## A/name: Def. 1.
-  result = hexText(geistHash(hkBlake3, A.decoySecret & textBytes("id:" & name),
+  result = hexOf(geistHash(hkBlake3, A.decoySecret & stringToBytes("id:" & name),
     accountIdBytes))
 
 proc accountIdOf*(A: Accounts, name: string): string {.role: parser,
@@ -240,7 +240,7 @@ proc createAccount*(A: Accounts, name: string, authHash, settings,
     return refuse[string]("that name is taken")
   if A.nameOfKey.hasKey(keyId):
     return refuse[string]("this device key already belongs to an account")
-  R = AccountRow(id: hexText(urandom(accountIdBytes)), name: name, authHash: @authHash,
+  R = AccountRow(id: hexOf(urandom(accountIdBytes)), name: name, authHash: @authHash,
     settings: @settings, sealedMaster: @sealedMaster, keys: @[keyId], createdMs: nowMs)
   done = A.saveRow(R, nowMs)
   if not done.ok:

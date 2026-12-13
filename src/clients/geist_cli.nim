@@ -33,6 +33,7 @@
 import std/os
 
 import runePragmas
+import protocols/io/cli_words
 import ../geist
 import ./cli/common
 import ./cli/direct
@@ -41,6 +42,7 @@ import ./cli/tables
 import ./cli/sidecars
 
 export common
+export cli_words
 
 ## ----------------------------- commands -----------------------------
 ##
@@ -48,53 +50,40 @@ export common
 ##   directOnly   the rest: each one opens the files named by --path
 
 type
-  Command* {.role: configurator, tag: "cli|types".} = object
+  GeistCommand* = Command[proc(o: Options) {.nimcall.}]
     ## One word typed after `geist`, and what answers it.
-    name*: string
-    run*: proc(o: Options) {.nimcall.}
 
 const
-  anyCommands*: array[5, Command] = [
-    Command(name: "convert", run: cmdConvert),
-    Command(name: "presets", run: cmdPresets),
-    Command(name: "keys", run: cmdKeys),
-    Command(name: "folder", run: cmdFolder),
-    Command(name: "storage", run: cmdStorage)]
-  directOnly*: array[23, Command] = [
-    Command(name: "inspect", run: cmdInspect),
-    Command(name: "verify", run: cmdVerify),
-    Command(name: "schema", run: cmdSchema),
-    Command(name: "info", run: cmdInfo),
-    Command(name: "init", run: cmdInit),
-    Command(name: "put", run: cmdPut),
-    Command(name: "set", run: cmdSet),
-    Command(name: "delete", run: cmdDelete),
-    Command(name: "del", run: cmdDelete),
-    Command(name: "rm", run: cmdDelete),
-    Command(name: "compact", run: cmdCompact),
-    Command(name: "sweep", run: cmdSweep),
-    Command(name: "transpose", run: cmdTranspose),
-    Command(name: "get", run: cmdGet),
-    Command(name: "list", run: cmdList),
-    Command(name: "find", run: cmdFind),
-    Command(name: "checkpoint", run: cmdCheckpoint),
-    Command(name: "backup", run: cmdBackup),
-    Command(name: "restore", run: cmdRestore),
-    Command(name: "rekey", run: cmdRekey),
-    Command(name: "export", run: cmdExport),
-    Command(name: "import", run: cmdImport),
-    Command(name: "track", run: cmdTrack)]
-
-proc commandAt*(C: openArray[Command], name: string): int {.role: parser,
-    tag: "cli|parsing".} =
-  ## C/name: where `name` is in the table, or -1.
-  var
-    i: int = 0
-  while i < C.len:
-    if C[i].name == name:
-      return i
-    i = i + 1
-  result = -1
+  anyCommands*: array[5, GeistCommand] = [
+    GeistCommand(name: "convert", run: cmdConvert),
+    GeistCommand(name: "presets", run: cmdPresets),
+    GeistCommand(name: "keys", run: cmdKeys),
+    GeistCommand(name: "folder", run: cmdFolder),
+    GeistCommand(name: "storage", run: cmdStorage)]
+  directOnly*: array[23, GeistCommand] = [
+    GeistCommand(name: "inspect", run: cmdInspect),
+    GeistCommand(name: "verify", run: cmdVerify),
+    GeistCommand(name: "schema", run: cmdSchema),
+    GeistCommand(name: "info", run: cmdInfo),
+    GeistCommand(name: "init", run: cmdInit),
+    GeistCommand(name: "put", run: cmdPut),
+    GeistCommand(name: "set", run: cmdSet),
+    GeistCommand(name: "delete", run: cmdDelete),
+    GeistCommand(name: "del", run: cmdDelete),
+    GeistCommand(name: "rm", run: cmdDelete),
+    GeistCommand(name: "compact", run: cmdCompact),
+    GeistCommand(name: "sweep", run: cmdSweep),
+    GeistCommand(name: "transpose", run: cmdTranspose),
+    GeistCommand(name: "get", run: cmdGet),
+    GeistCommand(name: "list", run: cmdList),
+    GeistCommand(name: "find", run: cmdFind),
+    GeistCommand(name: "checkpoint", run: cmdCheckpoint),
+    GeistCommand(name: "backup", run: cmdBackup),
+    GeistCommand(name: "restore", run: cmdRestore),
+    GeistCommand(name: "rekey", run: cmdRekey),
+    GeistCommand(name: "export", run: cmdExport),
+    GeistCommand(name: "import", run: cmdImport),
+    GeistCommand(name: "track", run: cmdTrack)]
 
 ## ------------------------------ entry -------------------------------
 

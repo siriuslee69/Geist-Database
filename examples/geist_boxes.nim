@@ -37,13 +37,13 @@ S = openShelf(dir, [chat, letters]).value
 
 discard S.createBox("chat", "c0ffee", "alice")
 discard S.setBoxPeople("chat", "c0ffee", "alice", ["bob"], [])
-echo "alice writes:   ", S.putBoxItem("chat", "c0ffee", "alice", "k1", textBytes("hi bob"), 0, now).ok
+echo "alice writes:   ", S.putBoxItem("chat", "c0ffee", "alice", "k1", stringToBytes("hi bob"), 0, now).ok
 echo "bob reads:      ", S.fetchBoxItems("chat", "c0ffee", "bob", 0, 10, now).items.len, " item(s)"
 echo "mallory reads:  ", S.fetchBoxItems("chat", "c0ffee", "mallory", 0, 10, now).err
 
 discard S.createBox("letters", "alice", "alice")
 for key in ["a", "b", "c"]:
-  r = S.putBoxItem("letters", "alice", "stranger", key, textBytes("hello"), 0, now)
+  r = S.putBoxItem("letters", "alice", "stranger", key, stringToBytes("hello"), 0, now)
   echo "letter ", key, ":       ", (if r.ok: "kept" else: r.err)
 echo "alice collects: ", S.fetchBoxItems("letters", "alice", "alice", 0, 10, now).items.len
 discard S.ackBoxItems("letters", "alice", "alice", ["a", "b"])

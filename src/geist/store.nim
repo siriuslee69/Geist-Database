@@ -82,8 +82,8 @@ proc chainStep(prev: ByteSeq, A: openArray[uint8],
   ##   resisted preimages could be forked by a birthday collision.
   var
     buf: ByteSeq = @[]
-  buf.addBytes(prev)
-  buf.addBytes(A)
+  buf.add(prev)
+  buf.add(A)
   result = geistHash(h, buf, fullDigestBytes)
 
 proc varyingRows*(C: ClusterBuild): bool {.role: parser, inline,
@@ -216,9 +216,9 @@ proc encodeOffsets*(O: seq[uint32]): ByteSeq {.role: encryptor,
   ## O: the packed cluster's row offset table.
   var
     i: int = 0
-  result.addU32(uint32(O.len))
+  result.appendU32Le(uint32(O.len))
   while i < O.len:
-    result.addU32(O[i])
+    result.appendU32Le(O[i])
     i = i + 1
 
 proc decodeOffsets*(A: openArray[uint8]): seq[uint32] {.role: parser,
@@ -229,9 +229,9 @@ proc decodeOffsets*(A: openArray[uint8]): seq[uint32] {.role: parser,
     i: int = 0
   if A.len < 4:
     return @[]
-  n = int(A.getU32(0))
-  while i < n and 4 + i * 4 + 4 <= A.len:
-    result.add A.getU32(4 + i * 4)
+  n = min(int(A.readU32Le(0)), (A.len - 4) div 4)
+  while i < n:
+    result.add A.readU32Le(4 + i * 4)
     i = i + 1
 
 proc encodeCluster(C: ClusterBuild): tuple[body: ByteSeq, schemaBytes: int] {.
@@ -244,7 +244,7 @@ proc encodeCluster(C: ClusterBuild): tuple[body: ByteSeq, schemaBytes: int] {.
   sch = encodeSchema(C.schema)
   result.schemaBytes = sch.len
   result.body = sch
-  result.body.addBytes(C.rows)
+  result.body.add(C.rows)
 
 proc auxRegion(C: ClusterBuild): ByteSeq {.role: helper,
     tag: "codecBoundary|db|write".} =
@@ -316,12 +316,12 @@ proc writeGeistFile*(path: string, C: openArray[ClusterBuild],
   buf = encodeHeader(header)
   i = 0
   while i < index.len:
-    buf.addBytes(encodeIndexEntry(index[i]))
+    buf.add(encodeIndexEntry(index[i]))
     i = i + 1
   i = 0
   while i < bodies.len:
-    buf.addBytes(bodies[i])
-    buf.addBytes(auxes[i])
+    buf.add(bodies[i])
+    buf.add(auxes[i])
     i = i + 1
   # Durable, not merely written: this file is one third of a generation and
   # the manifest is about to promise all three are on disk. See durable.nim.

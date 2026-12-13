@@ -124,10 +124,10 @@ proc buildAad*(databaseId: string, groupId: uint16, batchIndex: uint32,
   ## of this batch. Authenticating it is what stops a batch being relocated.
   result = @[]
   result.addText(databaseId)
-  result.addU16(groupId)
-  result.addU32(batchIndex)
-  result.addU64(epoch)
-  result.addU16(schemaVersion)
+  result.appendU16Le(groupId)
+  result.appendU32Le(batchIndex)
+  result.appendU64Le(epoch)
+  result.appendU16Le(schemaVersion)
 
 proc deriveBatchKey*(master: Secret, keyRef: KeyId, groupId: uint16,
     batchIndex: uint32, epoch: uint64): Secret {.role: encryptor,
@@ -138,10 +138,10 @@ proc deriveBatchKey*(master: Secret, keyRef: KeyId, groupId: uint16,
   var
     info: ByteSeq = @[]
   info = @(cast[ByteSeq]("geist-batch-key-v1"))
-  info.addU64(keyRef)
-  info.addU16(groupId)
-  info.addU32(batchIndex)
-  info.addU64(epoch)
+  info.appendU64Le(keyRef)
+  info.appendU16Le(groupId)
+  info.appendU32Le(batchIndex)
+  info.appendU64Le(epoch)
   result = initSecret(blake3TyrKeyedHash(master.use(), info, 32))
 
 proc clusterBinding*(s: Schema, rowCount: uint32): ByteSeq {.role: encryptor,
@@ -151,7 +151,7 @@ proc clusterBinding*(s: Schema, rowCount: uint32): ByteSeq {.role: encryptor,
   ## of that cluster (module notes).
   var
     t: ByteSeq = encodeSchema(s)
-  t.addU32(rowCount)
+  t.appendU32Le(rowCount)
   result = geistHash(hkBlake3, t, 32)
 
 proc boundOf*(databaseId: string, e: LedgerEntry, schemaVersion: uint16,
@@ -160,18 +160,18 @@ proc boundOf*(databaseId: string, e: LedgerEntry, schemaVersion: uint16,
   ## The public data a batch's two checks are bound to (module notes).
   ## lens: each row's length in this batch. binding: see `clusterBinding`.
   result = buildAad(databaseId, e.groupId, e.batchIndex, e.epoch, schemaVersion)
-  result.addBytes(binding)
-  result.addU32(uint32(lens.len))
+  result.add(binding)
+  result.appendU32Le(uint32(lens.len))
   for n in lens:
-    result.addU32(uint32(n))
+    result.appendU32Le(uint32(n))
 
 proc framed(aad, A: openArray[uint8]): ByteSeq {.role: helper,
     tag: "batch|cryptoBoundary".} =
   ## aad/A: position and sealed bytes, joined with the position's length in
   ## front so no (position, bytes) pair can be re-split into another.
-  result.addU32(uint32(aad.len))
-  result.addBytes(aad)
-  result.addBytes(A)
+  result.appendU32Le(uint32(aad.len))
+  result.add(aad)
+  result.add(A)
 
 proc batchDigest*(aad, A: openArray[uint8]): ByteSeq {.role: encryptor,
     tag: "batch|cryptoBoundary".} =
@@ -297,40 +297,29 @@ proc encodeLedgerEntry*(e: LedgerEntry): ByteSeq {.role: encryptor,
   result = @[]
   result.add uint8(ord(e.cipher))
   result.add uint8(ord(e.treeHash))
-  result.addU64(e.keyRef)
-  result.addU16(e.groupId)
-  result.addU32(e.batchIndex)
-  result.addU64(e.epoch)
-  result.addU32(uint32(e.root.len))
-  result.addBytes(e.root)
-  result.addU32(uint32(e.digest.len))
-  result.addBytes(e.digest)
-  result.addU32(uint32(e.tag.len))
-  result.addBytes(e.tag)
-
-proc readBlob(A: openArray[uint8], o: var int): ByteSeq {.role: parser,
-    tag: "codecBoundary|ledger|read".} =
-  ## A/o: a u32 length then that many bytes; o moves past both.
-  var
-    n: int = int(A.getU32(o))
-  if n < 0 or o + 4 + n > A.len:
-    raise newException(ValueError, "ledger entry is truncated")
-  result = @(A[o + 4 ..< o + 4 + n])
-  o = o + 4 + n
+  result.appendU64Le(e.keyRef)
+  result.appendU16Le(e.groupId)
+  result.appendU32Le(e.batchIndex)
+  result.appendU64Le(e.epoch)
+  result.appendU32Le(uint32(e.root.len))
+  result.add(e.root)
+  result.appendU32Le(uint32(e.digest.len))
+  result.add(e.digest)
+  result.appendU32Le(uint32(e.tag.len))
+  result.add(e.tag)
 
 proc decodeLedgerEntry*(A: openArray[uint8], o: var int): LedgerEntry {.
     role: parser, tag: "codecBoundary|ledger|read".} =
   ## A/o: buffer and cursor advanced past one encoded ledger tuple.
-  result.cipher = enumAt[CipherKind](A[o], "cipher")
-  result.treeHash = enumAt[HashKind](A[o + 1], "tree hash")
-  result.keyRef = A.getU64(o + 2)
-  result.groupId = A.getU16(o + 10)
-  result.batchIndex = A.getU32(o + 12)
-  result.epoch = A.getU64(o + 16)
-  o = o + 24
-  result.root = readBlob(A, o)
-  result.digest = readBlob(A, o)
-  result.tag = readBlob(A, o)
+  result.cipher = enumAt[CipherKind](uint8(A.takeLE(o, 1)), "cipher")
+  result.treeHash = enumAt[HashKind](uint8(A.takeLE(o, 1)), "tree hash")
+  result.keyRef = A.takeLE(o, 8)
+  result.groupId = uint16(A.takeLE(o, 2))
+  result.batchIndex = uint32(A.takeLE(o, 4))
+  result.epoch = A.takeLE(o, 8)
+  result.root = A.takeSized(o, 4)
+  result.digest = A.takeSized(o, 4)
+  result.tag = A.takeSized(o, 4)
 
 proc needsRekey*(e: LedgerEntry, highWater: uint64 = defaultRekeyAtEpoch): bool {.
     role: parser, inline, tag: "batch|keyLifecycle|read".} =

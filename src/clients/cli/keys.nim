@@ -25,6 +25,7 @@
 import std/[os, strutils]
 
 import runePragmas
+import protocols/io/cli_words
 import ../../geist/keyfolder
 import ./common
 import protocols/containers/answer
@@ -75,22 +76,6 @@ proc pickKey(f: KeyFolder, o: Options): KeyEntry {.role: parser,
     fail(found.err)
   result = found.value
 
-proc nameArg(o: Options): string {.role: parser, tag: "cli|parsing".} =
-  ## o: the name after the subcommand, required.
-  if o.args.len < 2:
-    fail("keys " & o.args[0] & " needs a name")
-  result = o.args[1]
-
-proc wordsArg(o: Options, what: string): string {.role: parser,
-    tag: "cli|parsing|read".} =
-  ## o: --words, or typed in when it was not given (so the words stay out
-  ## of the shell history). what: what to ask for.
-  if o.words.len > 0:
-    return o.words
-  stdout.write what, ": "
-  stdout.flushFile()
-  result = stdin.readLine().strip()
-
 proc showKey(f: KeyFolder, o: Options) {.role: actor,
     tag: "cli|cryptoBoundary|read".} =
   ## f/o: what one key looks like. Only a symmetric key's words are shown
@@ -134,7 +119,7 @@ proc cmdKeys*(o: Options) {.role: orchestrator,
   of "import":
     if o.kind notin ["sym", "symmetric"]:
       fail("keys import needs --kind sym; pairs are imported by nebel")
-    mustDo(f.importWords(nameArg(o), kkSymmetric, wordsArg(o, "24 words")))
+    mustDo(f.importWords(nameArg(o), kkSymmetric, typedOrAsked(o.words, "24 words")))
     echo "imported symmetric '", nameArg(o), "'"
   of "drop":
     mustDo(f.dropKey(f.pickKey(o)))

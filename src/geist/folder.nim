@@ -386,7 +386,7 @@ proc inspectFolder*(dir: string, asJson: bool): string {.role: orchestrator,
   if not asJson:
     for f in walkFiles(dir / "*.ge1st*"):
       base = extractFilename(f)
-      result.add "\n== data " & base & "\n" & hexText(cast[seq[uint8]](
+      result.add "\n== data " & base & "\n" & hexOf(cast[seq[uint8]](
         readFile(f)[0 ..< min(64, readFile(f).len)])) & "\n"
     return
   for f in walkFiles(dir / "*.ge1st*"):

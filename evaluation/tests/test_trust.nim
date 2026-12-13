@@ -59,7 +59,7 @@ proc freshStore(name: string): SidecarStore {.role: helper.} =
 
 proc keyLine(signer: string, kp: SigKeypair): string {.role: helper.} =
   ## The line a trusted keys file keeps for one signer's Dilithium-65 key.
-  result = signer & " dilithium65 " & hexText(kp.public)
+  result = signer & " dilithium65 " & hexOf(kp.public)
 
 proc signedNote(hash: ByteSeq, signer: string, kp: SigKeypair,
     holder: string): string {.role: helper.} =
@@ -67,8 +67,8 @@ proc signedNote(hash: ByteSeq, signer: string, kp: SigKeypair,
   var
     fields = noteFields(hash, @[(key: "signer", value: signer),
       (key: "holder", value: holder)])
-    sig = sign(dilithium65, textBytes(noteSignedText(fields)), kp.secret)
-  result = renderNote(fields, "dilithium65:" & hexText(sig))
+    sig = sign(dilithium65, stringToBytes(noteSignedText(fields)), kp.secret)
+  result = renderNote(fields, "dilithium65:" & hexOf(sig))
 
 proc parsed(text: string): SidecarNote {.role: helper.} =
   ## The note a text reads as. The tests only parse what they wrote, so a failure
@@ -193,9 +193,9 @@ suite "a payload with a note beside it":
     var
       signed = noteFields(rf.hash, @[(key: "signer", value: "phone"),
         (key: "holder", value: "nas")])
-      sig = sign(dilithium65, textBytes(noteSignedText(signed)), kp.secret)
+      sig = sign(dilithium65, stringToBytes(noteSignedText(signed)), kp.secret)
       forged = renderNote(noteFields(rf.hash, @[(key: "signer", value: "phone"),
-        (key: "holder", value: "eris")]), "dilithium65:" & hexText(sig))
+        (key: "holder", value: "eris")]), "dilithium65:" & hexOf(sig))
     check store.leaveNote(rf.hash, forged).ok
     gFakeBytes = payload
     gSidecarProvider = fakeProvider

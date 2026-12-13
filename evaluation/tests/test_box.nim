@@ -49,7 +49,7 @@ proc fresh(name: string, limits = BoxLimits(), key: BoxKey = nil): BoxShelf =
 
 proc b(s: string): seq[uint8] =
   ## s: its bytes.
-  result = textBytes(s)
+  result = stringToBytes(s)
 
 suite "modes":
   # {.testKind: tkUnit, covers: "putBoxItem|fetchBoxItems".}

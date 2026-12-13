@@ -47,14 +47,14 @@ proc takeText*(A: openArray[uint8], o: var int): bool {.role: sanitizer,
   ## A/o: step over one text (Def. 1), or return false.
   if o + 4 > A.len:
     return false
-  result = take(A, o, 4 + int(A.getU32(o)))
+  result = take(A, o, 4 + int(A.readU32Le(o)))
 
 proc takeCount*(A: openArray[uint8], o: var int): tuple[ok: bool, n: int] {.
     role: sanitizer, tag: "codecBoundary|read".} =
   ## A/o: read one count (Def. 2) and step past it.
   if o + 4 > A.len:
     return (false, 0)
-  result = (true, int(A.getU32(o)))
+  result = (true, int(A.readU32Le(o)))
   o = o + 4
 
 type

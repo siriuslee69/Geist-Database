@@ -42,7 +42,7 @@ import protocols/containers/answer
 proc objectBytes[T](x: T): ByteSeq {.role: truthBuilder,
     tag: "codecBoundary|cryptoBoundary".} =
   ## x: the object as compact JSON bytes -- what gets sealed.
-  result = textBytes($toNode(x))
+  result = stringToBytes($toNode(x))
 
 proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
     role: parser, tag: "codecBoundary|cryptoBoundary".} =
@@ -56,7 +56,7 @@ proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
     report: DocReport = DocReport(ok: true)
   if not opened.ok:
     return refuse[T](opened.err)
-  parsed = parseDoc(bytesText(opened.value), dfJson)
+  parsed = parseDoc(bytesToString(opened.value), dfJson)
   if not parsed.ok:
     return refuse[T]("the sealed bytes are not an object: " &
       parsed.err)
@@ -74,13 +74,13 @@ proc sealObject*[T](x: T, key: Secret, aad: string = ""): Answer[ByteSeq] {.
   ## aad: context the blob is bound to but does not hide -- "vault/alice".
   ##   The same text is needed to open it, which stops a blob copied into
   ##   another record from opening there.
-  result = sealWithKey(key, objectBytes(x), textBytes(aad))
+  result = sealWithKey(key, objectBytes(x), stringToBytes(aad))
 
 proc openObject*[T](blob: openArray[uint8], key: Secret,
     aad: string = ""): Answer[T] {.
     role: decryptor, tag: "appApi|cryptoBoundary|read".} =
   ## blob/key/aad: the reverse of `sealObject`, into a T.
-  result = objectFrom[T](openWithKey(key, blob, textBytes(aad)))
+  result = objectFrom[T](openWithKey(key, blob, stringToBytes(aad)))
 
 proc sealObjectWithPassword*[T](x: T, password: string,
     aad: string = ""): Answer[ByteSeq] {.role: encryptor,
@@ -90,10 +90,10 @@ proc sealObjectWithPassword*[T](x: T, password: string,
   ## Pays the full Argon2 cost on every call, by design -- right for one
   ## object now and then. For many, derive a key once with `deriveKey` and
   ## call `sealObject`.
-  result = sealWithPassword(password, objectBytes(x), textBytes(aad))
+  result = sealWithPassword(password, objectBytes(x), stringToBytes(aad))
 
 proc openObjectWithPassword*[T](blob: openArray[uint8], password: string,
     aad: string = ""): Answer[T] {.
     role: decryptor, tag: "appApi|cryptoBoundary|read".} =
   ## blob/password/aad: the reverse of `sealObjectWithPassword`.
-  result = objectFrom[T](openWithPassword(password, blob, textBytes(aad)))
+  result = objectFrom[T](openWithPassword(password, blob, stringToBytes(aad)))

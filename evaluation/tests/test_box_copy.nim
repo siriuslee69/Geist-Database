@@ -62,7 +62,7 @@ suite "copying a box":
     check H.createBox("chat", "c", "alice").ok
     check H.setBoxPeople("chat", "c", "alice", ["bob"], []).ok
     while i < 20:
-      check H.putBoxItem("chat", "c", "bob", $i, textBytes("v" & $i), 0, T).ok
+      check H.putBoxItem("chat", "c", "bob", $i, stringToBytes("v" & $i), 0, T).ok
       i = i + 1
     check H.putBoxItem("chat", "c", "alice", "big", big, 0, T).ok
     check follow(H, C, "c")
@@ -78,10 +78,10 @@ suite "copying a box":
       H = shelf("h2")
       C = shelf("c2")
     check H.createBox("chat", "c", "a").ok
-    check H.putBoxItem("chat", "c", "a", "1", textBytes("x"), 0, T).ok
+    check H.putBoxItem("chat", "c", "a", "1", stringToBytes("x"), 0, T).ok
     check follow(H, C, "c")
     var at = C.boxOf("chat", "c").box.size
-    check H.putBoxItem("chat", "c", "a", "2", textBytes("y"), 0, T).ok
+    check H.putBoxItem("chat", "c", "a", "2", stringToBytes("y"), 0, T).ok
     var chunk = H.boxLogSince("chat", "c", C.boxOf("chat", "c").box.logId, at)
     check chunk.offset == at and chunk.bytes.len < 200
     check C.applyBoxLog("chat", "c", chunk).ok
@@ -94,9 +94,9 @@ suite "copying a box":
       H = shelf("h3")
       C = shelf("c3")
     check H.createBox("chat", "c", "a").ok
-    check H.putBoxItem("chat", "c", "a", "1", textBytes("x"), 0, T).ok
+    check H.putBoxItem("chat", "c", "a", "1", stringToBytes("x"), 0, T).ok
     check follow(H, C, "c")
-    check H.putBoxItem("chat", "c", "a", "2", textBytes("y"), 0, T).ok
+    check H.putBoxItem("chat", "c", "a", "2", stringToBytes("y"), 0, T).ok
     var
       at = C.boxOf("chat", "c").box.size
       id = C.boxOf("chat", "c").box.logId

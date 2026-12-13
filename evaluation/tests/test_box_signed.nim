@@ -33,15 +33,15 @@ proc labelOf(data: seq[uint8], kp: SigKeypair, prev: string, id: string = "alice
   ## data/kp/prev/id/signer: a label the way the owner's program makes one.
   var
     f = boxEntryFields("archive", id, signer, data, prev, 5)
-    sig = sign(dilithium65, textBytes(noteSignedText(f)), kp.secret)
-  result = renderNote(f, "dilithium65:" & hexText(sig))
+    sig = sign(dilithium65, stringToBytes(noteSignedText(f)), kp.secret)
+  result = renderNote(f, "dilithium65:" & hexOf(sig))
 
 suite "signed boxes":
   setup:
     var
       kp = keypair(dilithium65)
       other = keypair(dilithium65)
-      data = textBytes("sealed bytes")
+      data = stringToBytes("sealed bytes")
 
   # {.testKind: tkIntegration, covers: "putBoxItem|labelError".}
   test "a good label is taken, and the chain moves on":
@@ -71,7 +71,7 @@ suite "signed boxes":
     check S.createBox("archive", "alice", "alice", trustFor(kp)).ok
     check not S.putBoxItem("archive", "alice", "alice", "a", data, 0, T,
       labelOf(data, other, boxZeroHead)).ok
-    check not S.putBoxItem("archive", "alice", "alice", "a", textBytes("other"), 0, T,
+    check not S.putBoxItem("archive", "alice", "alice", "a", stringToBytes("other"), 0, T,
       labelOf(data, kp, boxZeroHead)).ok
     check not S.putBoxItem("archive", "alice", "alice", "a", data, 0, T,
       labelOf(data, kp, boxZeroHead, "bob")).ok

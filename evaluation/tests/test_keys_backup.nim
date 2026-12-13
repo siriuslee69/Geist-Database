@@ -54,6 +54,32 @@ suite "keys":
     writeFile(p, raw)
     check not readLedgerFile(p).ok
 
+  # {.testKind: tkRegression, covers: "readKeyFile|readLedgerFile", pins: "a key file cut short ended the program with an IndexDefect".}
+  test "a key file or a ledger cut short at any byte is an answer, not a crash":
+    var
+      root = getTempDir() / "geist_t_cut"
+      K = newKeySet()
+      L = Ledger(databaseId: "db", batchRows: 8'u32,
+                 groups: @[ColumnGroup(groupId: 0'u16, slots: @[0, 1])])
+      raw = ""
+      body: seq[uint8] = @[]
+    removeDir(root); createDir(root)
+    discard K.allocKeyRef("g0")
+    L.ensureCapacity(1'u32)
+    check writeKeyFile(root / "k.keys", "pw", K).ok
+    raw = readFile(root / "k.keys")
+    for n in 0 ..< raw.len:
+      writeFile(root / "cut.keys", raw[0 ..< n])
+      check not readKeyFile(root / "cut.keys", "pw").ok
+    check writeLedgerFile(root / "l", @[L]).ok
+    raw = readFile(root / "l")
+    ## The hash at the end has no key, so whoever cuts the file can write a
+    ## fitting one: the lengths inside must hold by themselves.
+    for n in 0 ..< raw.len - 32:
+      body = stringToBytes(raw[0 ..< n])
+      writeFile(root / "cut", bytesToString(body & geistHash(hkBlake3, body, 32)))
+      check not readLedgerFile(root / "cut").ok
+
   # {.testKind: tkUnit.}
   test "the manifest is the single atomic swap point":
     var root = getTempDir() / "geist_t_man"

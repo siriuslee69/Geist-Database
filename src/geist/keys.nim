@@ -45,6 +45,13 @@ const
   argonPasses* = 3
   argonMemoryKiB* = 65536
   argonLanes* = 4
+  keyRecordLeast = 30
+    ## The fixed part of one key record, so the fewest bytes one can have:
+    ## id 8 | label length 4 | purpose 2 | created 8 | retired 8
+  ledgerEntryLeast = 24
+    ## The same for one ledger entry: what stands before its three digests.
+  ledgerLeast = 16
+    ## And for one ledger: id length 4 | batch rows 4 | two counts of 4
   keyFileMagic* = "GEKEY\x02"
   ledgerMagic* = "GELED\x02"
     ## Ledger files start with this. Version 2 entries carry the per-batch
@@ -262,21 +269,21 @@ proc encodeKeyFile(salt: ByteSeq, fileKey: Secret, K: KeySet): ByteSeq {.
     tag: ByteSeq = @[]
     buf: ByteSeq = @[]
     i: int = 0
-  body.addU64(K.nextKeyRef)
-  body.addU32(uint32(K.records.len))
+  body.appendU64Le(K.nextKeyRef)
+  body.appendU32Le(uint32(K.records.len))
   while i < K.records.len:
-    body.addU64(K.records[i].keyId)
+    body.appendU64Le(K.records[i].keyId)
     body.addText(K.records[i].label)
-    body.addU16(K.records[i].purpose)
-    body.addU64(K.records[i].createdAt)
-    body.addU64(K.records[i].retiredAt)
+    body.appendU16Le(K.records[i].purpose)
+    body.appendU64Le(K.records[i].createdAt)
+    body.appendU64Le(K.records[i].retiredAt)
     i = i + 1
   tag = authTag(mkCombined, fileKey, sealedMaster & body, salt)
   buf = @(cast[ByteSeq](keyFileMagic))
-  buf.addU32(uint32(salt.len));        buf.addBytes(salt)
-  buf.addU32(uint32(sealedMaster.len));buf.addBytes(sealedMaster)
-  buf.addU32(uint32(tag.len));         buf.addBytes(tag)
-  buf.addU32(uint32(body.len));        buf.addBytes(body)
+  buf.appendU32Le(uint32(salt.len));        buf.add(salt)
+  buf.appendU32Le(uint32(sealedMaster.len));buf.add(sealedMaster)
+  buf.appendU32Le(uint32(tag.len));         buf.add(tag)
+  buf.appendU32Le(uint32(body.len));        buf.add(body)
   result = buf
 
 proc writeKeyFile*(path, password: string, K: KeySet): tuple[ok: bool,
@@ -317,13 +324,17 @@ proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
     K.sealing.sealedMaster = sealedMasterWith(K.sealing.fileKey, K.sealing.salt, K)
   result = writeDurable(path, encodeKeyFile(K.sealing.salt, K.sealing.fileKey, K))
 
-proc readKeyFile*(path, password: string): Answer[KeySet] {.
-    role: dataFetcher, tag: "cryptoBoundary|keyLifecycle|read|storageIo".} =
-  ## path: `<name>.keys` source.
+proc startsWithText(A: ByteSeq, s: string): bool {.role: parser, tag: "read".} =
+  ## A/s: whether the first bytes are the mark a kind of file begins with.
+  result = A.len >= s.len and bytesToString(A.toOpenArray(0, s.len - 1)) == s
+
+proc decodeKeyFile(raw: ByteSeq, password: string): Answer[KeySet] {.role: parser,
+    tag: "cryptoBoundary|keyLifecycle|read".} =
+  ## raw: the bytes of a `<name>.keys` file. Raises ValueError when a length in it
+  ##   reaches past the end.
   ## password: credential; a wrong one fails the tag check, not the parse.
   var
-    raw: ByteSeq = @[]
-    o: int = 0
+    o: int = keyFileMagic.len
     salt: ByteSeq = @[]
     sealedMaster: ByteSeq = @[]
     tag: ByteSeq = @[]
@@ -334,41 +345,27 @@ proc readKeyFile*(path, password: string): Answer[KeySet] {.
     i: int = 0
     bo: int = 0
     r: KeyRecord = default(KeyRecord)
-  if not fileExists(path):
-    return refuse[KeySet]("no key file at " & path)
-  raw = cast[ByteSeq](readFile(path))
-  if raw.len < keyFileMagic.len:
-    return refuse[KeySet]("key file is truncated")
-  while i < keyFileMagic.len:
-    if raw[i] != uint8(keyFileMagic[i]):
-      return refuse[KeySet]("not a Geist key file")
-    i = i + 1
-  o = keyFileMagic.len
-  n = int(raw.getU32(o)); o = o + 4
-  salt = raw[o ..< o + n]; o = o + n
-  n = int(raw.getU32(o)); o = o + 4
-  sealedMaster = raw[o ..< o + n]; o = o + n
-  n = int(raw.getU32(o)); o = o + 4
-  tag = raw[o ..< o + n]; o = o + n
-  n = int(raw.getU32(o)); o = o + 4
-  body = raw[o ..< o + n]
+  if not raw.startsWithText(keyFileMagic):
+    return refuse[KeySet]("not a Geist key file")
+  salt = raw.takeSized(o, 4)
+  sealedMaster = raw.takeSized(o, 4)
+  tag = raw.takeSized(o, 4)
+  body = raw.takeSized(o, 4)
   fileKey = deriveFileKey(password, salt)
   if not verifyTag(mkCombined, fileKey, sealedMaster & body, salt, tag):
     return refuse[KeySet]("key file rejected: wrong password or tampering")
   strm = deriveStreamKeys(fileKey, salt)
   result.value.master = initSecret(applyKeystream(ckCascade, strm, 0'u64,
     sealedMaster))
-  result.value.nextKeyRef = body.getU64(0)
-  n = int(body.getU32(8))
-  bo = 12
-  i = 0
+  result.value.nextKeyRef = body.takeLE(bo, 8)
+  n = body.takeCount(bo, 4, keyRecordLeast)
   while i < n:
     r = KeyRecord()
-    r.keyId = body.getU64(bo); bo = bo + 8
-    r.label = body.readText(bo)
-    r.purpose = body.getU16(bo); bo = bo + 2
-    r.createdAt = body.getU64(bo); bo = bo + 8
-    r.retiredAt = body.getU64(bo); bo = bo + 8
+    r.keyId = body.takeLE(bo, 8)
+    r.label = body.takeText(bo, 4)
+    r.purpose = uint16(body.takeLE(bo, 2))
+    r.createdAt = body.takeLE(bo, 8)
+    r.retiredAt = body.takeLE(bo, 8)
     result.value.records.add r
     i = i + 1
   # Remember the Argon2id result: the next save of this key set reuses it.
@@ -377,6 +374,17 @@ proc readKeyFile*(path, password: string): Answer[KeySet] {.
   result.value.sealing.sealedMaster = sealedMaster
   result.value.sealing.fileKey = move(fileKey)
   result.ok = true
+
+proc readKeyFile*(path, password: string): Answer[KeySet] {.role: dataFetcher,
+    tag: "cryptoBoundary|keyLifecycle|read|storageIo".} =
+  ## path: `<name>.keys` source. password: see `decodeKeyFile`. A file cut short
+  ## or changed is an answer, never a crash.
+  if not fileExists(path):
+    return refuse[KeySet]("no key file at " & path)
+  try:
+    result = decodeKeyFile(cast[ByteSeq](readFile(path)), password)
+  except ValueError as e:
+    result = refuse[KeySet]("key file is damaged: " & e.msg)
 
 ## ----------------------------- ledger -------------------------------
 
@@ -388,20 +396,20 @@ proc encodeLedger(L: Ledger): ByteSeq {.role: encryptor,
     j: int = 0
   result = @[]
   result.addText(L.databaseId)
-  result.addU32(L.batchRows)
-  result.addU32(uint32(L.groups.len))
+  result.appendU32Le(L.batchRows)
+  result.appendU32Le(uint32(L.groups.len))
   while i < L.groups.len:
-    result.addU16(L.groups[i].groupId)
-    result.addU32(uint32(L.groups[i].slots.len))
+    result.appendU16Le(L.groups[i].groupId)
+    result.appendU32Le(uint32(L.groups[i].slots.len))
     j = 0
     while j < L.groups[i].slots.len:
-      result.addU32(uint32(L.groups[i].slots[j]))
+      result.appendU32Le(uint32(L.groups[i].slots[j]))
       j = j + 1
     i = i + 1
   i = 0
-  result.addU32(uint32(L.entries.len))
+  result.appendU32Le(uint32(L.entries.len))
   while i < L.entries.len:
-    result.addBytes(encodeLedgerEntry(L.entries[i]))
+    result.add(encodeLedgerEntry(L.entries[i]))
     i = i + 1
 
 proc decodeLedger(A: openArray[uint8], o: var int): Ledger {.role: parser,
@@ -412,19 +420,18 @@ proc decodeLedger(A: openArray[uint8], o: var int): Ledger {.role: parser,
     i: int = 0
     j: int = 0
     g: ColumnGroup = default(ColumnGroup)
-  result.databaseId = A.readText(o)
-  result.batchRows = A.getU32(o); o = o + 4
-  n = int(A.getU32(o)); o = o + 4
+  result.databaseId = A.takeText(o, 4)
+  result.batchRows = uint32(A.takeLE(o, 4))
+  n = A.takeCount(o, 4, 6)
   while i < n:
     g = ColumnGroup()
-    g.groupId = A.getU16(o); o = o + 2
-    j = int(A.getU32(o)); o = o + 4
+    g.groupId = uint16(A.takeLE(o, 2))
+    j = A.takeCount(o, 4, 4)
     while g.slots.len < j:
-      g.slots.add int(A.getU32(o))
-      o = o + 4
+      g.slots.add int(A.takeLE(o, 4))
     result.groups.add g
     i = i + 1
-  n = int(A.getU32(o)); o = o + 4
+  n = A.takeCount(o, 4, ledgerEntryLeast)
   i = 0
   while i < n:
     result.entries.add decodeLedgerEntry(A, o)
@@ -440,26 +447,22 @@ proc writeLedgerFile*(path: string, L: openArray[Ledger]): tuple[ok: bool,
   var
     buf: ByteSeq = @(cast[ByteSeq](ledgerMagic))
     i: int = 0
-  buf.addU32(uint32(L.len))
+  buf.appendU32Le(uint32(L.len))
   while i < L.len:
-    buf.addBytes(encodeLedger(L[i]))
+    buf.add(encodeLedger(L[i]))
     i = i + 1
-  buf.addBytes(blake3TyrHash(buf, 32))
+  buf.add(blake3TyrHash(buf, 32))
   result = writeDurable(path, buf)
 
-proc readLedgerFile*(path: string): Answer[seq[Ledger]] {.
-    role: dataFetcher,
-    tag: "ledger|read|storageIo".} =
-  ## path: `<name>.ledger` source; the trailing hash is checked first.
+proc decodeLedgerFile(raw: ByteSeq): Answer[seq[Ledger]] {.role: parser,
+    tag: "ledger|read".} =
+  ## raw: the bytes of a `<name>.ledger` file; the trailing hash is checked
+  ## first. Raises ValueError when a length in it reaches past the end.
   var
-    raw: ByteSeq = @[]
     o: int = 0
     n: int = 0
     i: int = 0
     check: ByteSeq = @[]
-  if not fileExists(path):
-    return refuse[seq[Ledger]]("no ledger file at " & path)
-  raw = cast[ByteSeq](readFile(path))
   if raw.len < 36:
     return refuse[seq[Ledger]]("ledger file is truncated")
   check = @(blake3TyrHash(raw[0 ..< raw.len - 32], 32))
@@ -467,16 +470,26 @@ proc readLedgerFile*(path: string): Answer[seq[Ledger]] {.
     if check[i] != raw[raw.len - 32 + i]:
       return refuse[seq[Ledger]]("ledger file failed integrity check")
     i = i + 1
-  if raw.len < ledgerMagic.len + 36 or cast[string](raw[0 ..< ledgerMagic.len]) != ledgerMagic:
+  if not raw.startsWithText(ledgerMagic):
     return refuse[seq[Ledger]]("ledger from an older Geist: its batches carry no integrity " &
       "digest or authentication tag, so it is refused. Recreate the store.")
   o = ledgerMagic.len
-  n = int(raw.getU32(o)); o = o + 4
+  n = raw.takeCount(o, 4, ledgerLeast)
   i = 0
   while i < n:
     result.value.add decodeLedger(raw, o)
     i = i + 1
   result.ok = true
+
+proc readLedgerFile*(path: string): Answer[seq[Ledger]] {.role: dataFetcher,
+    tag: "ledger|read|storageIo".} =
+  ## path: `<name>.ledger` source. A damaged file is an answer, never a crash.
+  if not fileExists(path):
+    return refuse[seq[Ledger]]("no ledger file at " & path)
+  try:
+    result = decodeLedgerFile(cast[ByteSeq](readFile(path)))
+  except ValueError as e:
+    result = refuse[seq[Ledger]]("ledger file is damaged: " & e.msg)
 
 ## ----------------------------- rekey --------------------------------
 

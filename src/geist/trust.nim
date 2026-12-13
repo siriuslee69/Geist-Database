@@ -164,7 +164,7 @@ proc noteFields*(hash: ByteSeq, body: seq[tuple[key, value: string]]): seq[tuple
     key, value: string]] {.role: helper, tag: "cryptoBoundary".} =
   ## hash/body: a new note's fields: the marker and the hash, then what the program
   ## wants to say. `sig` is added later, by whoever signs.
-  result = @[(key: noteMarker, value: "1"), (key: "hash", value: hexText(hash))]
+  result = @[(key: noteMarker, value: "1"), (key: "hash", value: hexOf(hash))]
   for f in body:
     result.add f
 
@@ -261,7 +261,7 @@ proc trustOf*(note: SidecarNote, table: TrustTable): NoteTrust {.role: parser,
   parts = parseParts(note.sig)
   if parts.len != trusted.len:
     return ntBad
-  msg = textBytes(noteSignedText(note.fields))
+  msg = stringToBytes(noteSignedText(note.fields))
   for p in parts:
     at = trusted.keyFor(p.algorithm)
     if at < 0 or

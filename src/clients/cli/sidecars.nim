@@ -42,7 +42,7 @@ proc rowFor(t: TrackedFile): Table[string, string] {.role: helper,
   result["name"] = t.name
   result["path"] = t.path
   result["size"] = $t.size
-  result["file"] = "sidecar:" & hexText(t.file.hash)
+  result["file"] = "sidecar:" & hexOf(t.file.hash)
 
 proc cmdTrack*(o: Options) {.role: orchestrator,
     tag: "cli|db|write|storageIo".} =

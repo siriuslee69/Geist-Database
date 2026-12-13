@@ -208,7 +208,7 @@ proc seekFixedColumn*(h: SeekHandle, slot: int): seq[uint64] {.
   if h.isDenseHandle():
     w = int(h.entry.rowBytes)
     while i < h.entry.rowCount:
-      result.add raw.getU64(int(i) * w + int(h.schema.slotAt(slot)))
+      result.add raw.readU64Le(int(i) * w + int(h.schema.slotAt(slot)))
       i = i + 1'u32
     return
   offs = h.rowOffsetTable()

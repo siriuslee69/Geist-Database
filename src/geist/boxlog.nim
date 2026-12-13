@@ -62,7 +62,7 @@ import ./boxtypes
 import ./boxframe
 import protocols/containers/answer
 
-export boxframe except putLE, putSized, getLE, getBytes, getSized
+export boxframe
 
 const
   boxMagic = "GBX1"
@@ -83,7 +83,7 @@ proc blobPath*(B: BoxFile, number: uint64): string {.role: helper, inline,
 
 proc nameBytes(B: BoxFile): ByteSeq {.role: helper, inline.} =
   ## B: what every sealed body is tied to, so it cannot be moved to another box.
-  result = textBytes(B.name)
+  result = stringToBytes(B.name)
 
 proc sealBody(B: BoxFile, body: openArray[uint8]): ByteSeq {.role: encryptor.} =
   ## B/body: the body as it goes to disk (Def. 2).
@@ -151,7 +151,7 @@ proc applyFrame*(B: BoxFile, kind: BoxRecordKind, body: openArray[uint8],
   of brItem:
     noteItem(B, decodeItem(body), offset, frameBytes)
   of brGone:
-    forgetSlot(B, getSized(body, o, 2))
+    forgetSlot(B, takeText(body, o, 2))
 
 proc syncBox*(B: BoxFile): tuple[ok: bool, err: string] {.role: dataWriter,
     tag: "boxes|storageIo|write".} =
@@ -195,7 +195,7 @@ proc readFrameAt*(f: File, at: int64): tuple[ok: bool, torn: bool,
   if f.readBuffer(addr prefix[0], boxFramePrefix) != boxFramePrefix:
     result.torn = true
     return
-  n = int(getLE(prefix, o, 4))
+  n = int(takeLE(prefix, o, 4))
   if n < 0 or n > boxMaxBody or int(prefix[4]) notin 1 .. 3:
     return
   whole = newSeq[uint8](boxFramePrefix + n + boxCheckBytes)
@@ -266,14 +266,14 @@ proc newLogId(): uint64 {.role: helper.} =
   var
     A: seq[uint8] = urandom(8)
     o: int = 0
-  result = getLE(A, o, 8)
+  result = takeLE(A, o, 8)
   if result == 0'u64:
     result = 1'u64
 
 proc headerBytes(id: uint64): ByteSeq {.role: helper.} =
   ## id: Def. 1, the first 12 bytes.
-  result = textBytes(boxMagic)
-  putLE(result, id, 8)
+  result = stringToBytes(boxMagic)
+  addLE(result, id, 8)
 
 proc openHandles(B: BoxFile) {.role: dataFetcher, tag: "boxes|storageIo|read".} =
   ## B: the two file handles, on the current log.
@@ -343,9 +343,9 @@ proc readLogId(f: File): uint64 {.role: parser.} =
     o: int = 4
   f.setFilePos(0)
   if f.readBuffer(addr A[0], 12) != 12 or
-      textOfBytes(A.toOpenArray(0, 3)) != boxMagic:
+      bytesToString(A.toOpenArray(0, 3)) != boxMagic:
     raise newException(ValueError, "this is not a box log")
-  result = getLE(A, o, 8)
+  result = takeLE(A, o, 8)
 
 proc cutTornTail(B: BoxFile) {.role: actor.} =
   ## B: drops whatever lies past the last complete record. The kept part goes to

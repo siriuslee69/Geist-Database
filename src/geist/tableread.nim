@@ -244,7 +244,7 @@ proc binaryText(n: JsonNode, form: BinaryForm): CellText {.role: parser,
   if n.kind != JString:
     return wrongKind("a " & binaryWords[form] & " string")
   raw = decodeBinary(n.getStr(), form)
-  result = Answer[string](ok: raw.ok, value: bytesText(raw.value), err: raw.err)
+  result = Answer[string](ok: raw.ok, value: bytesToString(raw.value), err: raw.err)
 
 proc openedText(n: JsonNode, name: string, form: BinaryForm,
     key: Secret): CellText {.role: decryptor,
@@ -256,9 +256,9 @@ proc openedText(n: JsonNode, name: string, form: BinaryForm,
     opened: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
   if not blob.ok:
     return blob
-  opened = openWithKey(key, textBytes(blob.value),
-    textBytes(sealContext & name))
-  result = if opened.ok: answer(bytesText(opened.value))
+  opened = openWithKey(key, stringToBytes(blob.value),
+    stringToBytes(sealContext & name))
+  result = if opened.ok: answer(bytesToString(opened.value))
            else: refuse[string]("cannot open the sealed value: " & opened.err)
 
 proc decodeCell(s: Schema, j: int, n: JsonNode, style: TableTextStyle,

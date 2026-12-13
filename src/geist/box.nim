@@ -152,7 +152,7 @@ proc goneItems(S: BoxShelf, B: BoxFile, keys: openArray[string]): tuple[ok: bool
     A = @[]
     A.add(uint8(key.len and 255))
     A.add(uint8((key.len shr 8) and 255))
-    A.add(textBytes(key))
+    A.add(stringToBytes(key))
     appendFrame(B, brGone, A)
   result = S.commitBox(B)
   if result.ok:

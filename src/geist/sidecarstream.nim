@@ -75,7 +75,7 @@ proc beginSidecar*(S: SidecarStore, sizeHint: int64 = 0): SidecarWriter {.
     result.failed = "no storage path has room for a value of " & $sizeHint & " bytes"
     return
   result.root = root
-  result.path = root / (".incoming-" & hexText(urandom(8)))
+  result.path = root / (".incoming-" & hexOf(urandom(8)))
   result.hasher = initBlake3Hasher()
   createDir(root)
   if not open(result.file, result.path, fmWrite):

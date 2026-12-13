@@ -19,22 +19,11 @@ import ./types
 import ./crypto/hashing
 import protocols/containers/answer
 
-proc hexText*(A: openArray[uint8]): string {.role: helper, tag: "formatting|read".} =
-  ## A: bytes rendered as lowercase hex.
-  const digits = "0123456789abcdef"
-  var
-    i: int = 0
-  result = newString(A.len * 2)
-  while i < A.len:
-    result[i * 2] = digits[int(A[i] shr 4)]
-    result[i * 2 + 1] = digits[int(A[i] and 0x0F'u8)]
-    i = i + 1
-
 proc digestOf*(body: string): string {.role: helper, tag: "cryptoBoundary|read".} =
   ## body: the text a file carries above its digest line. Its hash, in hex.
   var
     bytes: ByteSeq = cast[ByteSeq](body)
-  result = hexText(geistHash(hkBlake3, bytes, 32))
+  result = hexOf(geistHash(hkBlake3, bytes, 32))
 
 proc renderFile*(pairs: seq[tuple[key, value: string]]): string {.
     role: helper, tag: "formatting|write".} =

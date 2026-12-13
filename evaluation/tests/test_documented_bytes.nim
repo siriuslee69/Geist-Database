@@ -22,17 +22,17 @@ suite "how bytes are written":
     var b: ByteSeq = @[]
     b.addText("notes")
     check b.len == 4 + 5
-    check b.getU32(0) == 5'u32
+    check b.readU32Le(0) == 5'u32
     check b[4] == uint8('n')
     check b[8] == uint8('s')
 
   # {.testKind: tkRegression.}
   test "integers are little-endian":
     var b: ByteSeq = @[]
-    b.addU32(20'u32)
+    b.appendU32Le(20'u32)
     check b == @[20'u8, 0'u8, 0'u8, 0'u8]
     b = @[]
-    b.addU64(7'u64)
+    b.appendU64Le(7'u64)
     check b[0] == 7'u8 and b[7] == 0'u8
 
 suite "the file, as the README lays it out":

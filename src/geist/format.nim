@@ -26,6 +26,8 @@ import ./types
 import protocols/containers/answer
 
 const
+  schemaSlotBytes = 9
+    ## One column of a stored schema: name 2 | kind, column, overflow 3 | width 4
   geistMagic* = "GE1ST"
   geistFormatVersion* = 4'u16
   headerBytes* = 32
@@ -71,11 +73,6 @@ proc enumAt*[T: enum](b: uint8, what: string): T {.role: parser,
       " is not a known value")
   result = T(b)
 
-proc getU16*(A: openArray[uint8], o: int): uint16 {.role: parser,
-    tag: "codecBoundary|read".} =
-  ## A/o: source buffer and byte offset.
-  result = uint16(A[o]) or (uint16(A[o + 1]) shl 8)
-
 proc putU32*(A: var ByteSeq, o: int, v: uint32) {.role: helper,
     tag: "codecBoundary|write".} =
   ## A/o/v: destination buffer, byte offset, value.
@@ -83,16 +80,6 @@ proc putU32*(A: var ByteSeq, o: int, v: uint32) {.role: helper,
     i: int = 0
   while i < 4:
     A[o + i] = uint8((v shr (i * 8)) and 0xFF)
-    i = i + 1
-
-proc getU32*(A: openArray[uint8], o: int): uint32 {.role: parser,
-    tag: "codecBoundary|read".} =
-  ## A/o: source buffer and byte offset.
-  var
-    i: int = 0
-  result = 0'u32
-  while i < 4:
-    result = result or (uint32(A[o + i]) shl (i * 8))
     i = i + 1
 
 proc putU64*(A: var ByteSeq, o: int, v: uint64) {.role: helper,
@@ -104,73 +91,10 @@ proc putU64*(A: var ByteSeq, o: int, v: uint64) {.role: helper,
     A[o + i] = uint8((v shr (i * 8)) and 0xFF)
     i = i + 1
 
-proc getU64*(A: openArray[uint8], o: int): uint64 {.role: parser,
-    tag: "codecBoundary|read".} =
-  ## A/o: source buffer and byte offset.
-  var
-    i: int = 0
-  result = 0'u64
-  while i < 8:
-    result = result or (uint64(A[o + i]) shl (i * 8))
-    i = i + 1
-
-proc addU16*(A: var ByteSeq, v: uint16) {.role: helper,
-    tag: "codecBoundary|write".} =
-  ## A/v: buffer extended by one little-endian u16.
-  A.add uint8(v and 0xFF)
-  A.add uint8((v shr 8) and 0xFF)
-
-proc addU32*(A: var ByteSeq, v: uint32) {.role: helper,
-    tag: "codecBoundary|write".} =
-  ## A/v: buffer extended by one little-endian u32.
-  var
-    i: int = 0
-  while i < 4:
-    A.add uint8((v shr (i * 8)) and 0xFF)
-    i = i + 1
-
-proc addU64*(A: var ByteSeq, v: uint64) {.role: helper,
-    tag: "codecBoundary|write".} =
-  ## A/v: buffer extended by one little-endian u64.
-  var
-    i: int = 0
-  while i < 8:
-    A.add uint8((v shr (i * 8)) and 0xFF)
-    i = i + 1
-
-proc addBytes*(A: var ByteSeq, B: openArray[uint8]) {.role: helper,
-    tag: "codecBoundary|write".} =
-  ## A/B: destination buffer and appended source bytes.
-  var
-    i: int = 0
-  while i < B.len:
-    A.add B[i]
-    i = i + 1
-
 proc addText*(A: var ByteSeq, s: string) {.role: helper,
     tag: "codecBoundary|write".} =
-  ## A/s: buffer extended by a u32 length prefix and the raw characters.
-  var
-    i: int = 0
-  A.addU32(uint32(s.len))
-  while i < s.len:
-    A.add uint8(s[i])
-    i = i + 1
-
-proc readText*(A: openArray[uint8], o: var int): string {.role: parser,
-    tag: "codecBoundary|read".} =
-  ## A: source buffer.
-  ## o: cursor advanced past the length prefix and the characters.
-  var
-    n: int = 0
-    i: int = 0
-  n = int(A.getU32(o))
-  o = o + 4
-  result = newString(n)
-  while i < n:
-    result[i] = char(A[o + i])
-    i = i + 1
-  o = o + n
+  ## A/s: s with its length in four bytes in front. Read with `takeText(A, o, 4)`.
+  A.addSized(s, 4)
 
 proc encodeHeader*(h: FileHeader): ByteSeq {.role: encryptor,
     tag: "codecBoundary|storageIo|write".} =
@@ -197,9 +121,9 @@ proc decodeHeader*(A: openArray[uint8]): Answer[FileHeader] {.
     if A[i] != uint8(geistMagic[i]):
       return refuse[FileHeader]("not a Geist file: bad magic")
     i = i + 1
-  result.value.version = A.getU16(8)
-  result.value.clusterCount = A.getU32(10)
-  result.value.generation = A.getU64(14)
+  result.value.version = A.readU16Le(8)
+  result.value.clusterCount = A.readU32Le(10)
+  result.value.generation = A.readU64Le(14)
   if result.value.version != geistFormatVersion:
     return Answer[FileHeader](ok: false, value: result.value, err: "unsupported Geist format version " &
       $result.value.version)
@@ -231,13 +155,13 @@ proc decodeIndexEntry*(A: openArray[uint8], o: int): IndexEntry {.role: parser,
     i: int = 0
   result.role = enumAt[ClusterRole](A[o], "cluster role")
   result.mode = enumAt[ClusterMode](A[o + 1], "cluster mode")
-  result.schemaId = A.getU16(o + 2)
-  result.rowCount = A.getU32(o + 4)
-  result.rowBytes = A.getU32(o + 8)
-  result.at = A.getU64(o + 12)
-  result.len = A.getU64(o + 20)
-  result.auxAt = A.getU64(o + 28)
-  result.auxLen = A.getU64(o + 36)
+  result.schemaId = A.readU16Le(o + 2)
+  result.rowCount = A.readU32Le(o + 4)
+  result.rowBytes = A.readU32Le(o + 8)
+  result.at = A.readU64Le(o + 12)
+  result.len = A.readU64Le(o + 20)
+  result.auxAt = A.readU64Le(o + 28)
+  result.auxLen = A.readU64Le(o + 36)
   result.hash = newSeq[uint8](32)
   while i < 32:
     result.hash[i] = A[o + 44 + i]
@@ -250,22 +174,22 @@ proc encodeSchema*(s: Schema): ByteSeq {.role: encryptor,
     i: int = 0
   result = @[]
   result.addText(s.typeName)
-  result.addU32(uint32(s.names.len))
+  result.appendU32Le(uint32(s.names.len))
   while i < s.names.len:
     result.addText(s.names[i])
     i = i + 1
   i = 0
   result.add (if s.autoCollapse: 1'u8 else: 0'u8)
-  result.addU32(uint32(s.slots.len))
+  result.appendU32Le(uint32(s.slots.len))
   while i < s.slots.len:
-    result.addU16(s.slots[i].nameId)
+    result.appendU16Le(s.slots[i].nameId)
     result.add uint8(ord(s.slots[i].kind))
     result.add uint8(ord(s.slots[i].column))
     result.add uint8(ord(s.slots[i].onOverflow))
-    result.addU32(s.slots[i].width)
+    result.appendU32Le(s.slots[i].width)
     i = i + 1
   i = 0
-  result.addU32(uint32(s.aliases.len))
+  result.appendU32Le(uint32(s.aliases.len))
   while i < s.aliases.len:
     result.addText(s.aliases[i].old)
     result.addText(s.aliases[i].current)
@@ -281,31 +205,27 @@ proc decodeSchema*(A: openArray[uint8], o: var int): Schema {.role: parser,
     sl: Slot = default(Slot)
     a: string = ""
     b: string = ""
-  result.typeName = A.readText(o)
-  n = int(A.getU32(o))
-  o = o + 4
+  result.typeName = A.takeText(o, 4)
+  n = A.takeCount(o, 4, 4)
   while i < n:
-    result.names.add A.readText(o)
+    result.names.add A.takeText(o, 4)
     i = i + 1
   i = 0
-  result.autoCollapse = A[o] != 0'u8
-  o = o + 1
-  n = int(A.getU32(o))
-  o = o + 4
+  result.autoCollapse = A.takeLE(o, 1) != 0'u64
+  n = A.takeCount(o, 4, schemaSlotBytes)
   while i < n:
-    sl.nameId = A.getU16(o)
+    sl.nameId = A.readU16Le(o)
     sl.kind = enumAt[SlotKind](A[o + 2], "slot kind")
     sl.column = enumAt[ColumnKind](A[o + 3], "column kind")
     sl.onOverflow = enumAt[OverflowPolicy](A[o + 4], "overflow policy")
-    sl.width = A.getU32(o + 5)
+    sl.width = A.readU32Le(o + 5)
     result.slots.add sl
-    o = o + 9
+    o = o + schemaSlotBytes
     i = i + 1
   i = 0
-  n = int(A.getU32(o))
-  o = o + 4
+  n = A.takeCount(o, 4, 8)
   while i < n:
-    a = A.readText(o)
-    b = A.readText(o)
+    a = A.takeText(o, 4)
+    b = A.takeText(o, 4)
     result.aliases.add (old: a, current: b)
     i = i + 1

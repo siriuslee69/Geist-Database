@@ -18,6 +18,7 @@
 import std/[os, strutils]
 
 import runePragmas
+import protocols/io/cli_words
 import ../../geist/args
 import ../../geist/storage
 import ../../geist
@@ -196,11 +197,16 @@ proc resolvePassword*(o: Options): string {.role: sanitizer,
     tag: "cli|cryptoBoundary|parsing".} =
   ## o: parsed options. A password file wins over an inline password,
   ## because the inline form is visible in the process list.
-  if o.passwordFile.len > 0:
-    if not fileExists(o.passwordFile):
-      fail("no password file at " & o.passwordFile)
-    return readFile(o.passwordFile).strip()
-  result = o.password
+  try:
+    result = secretFrom(o.passwordFile, o.password)
+  except IOError as e:
+    fail(e.msg)
+
+proc nameArg*(o: Options): string {.role: parser, tag: "cli|parsing".} =
+  ## o: the name after `keys <subcommand>`, required.
+  if o.args.len < 2:
+    fail("keys " & o.args[0] & " needs a name")
+  result = o.args[1]
 
 const
   cliFlags*: array[8, string] = ["json", "transposed", "t", "help", "h",

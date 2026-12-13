@@ -119,7 +119,7 @@ proc columnSpan*(s: Schema, A: openArray[uint8], offsets: seq[int],
   if offsets[slot] < 0:
     return (0, 0)
   if s.slots[slot].column == colVariable:
-    return (offsets[slot], varLengthBytes + int(A.getU32(offsets[slot])))
+    return (offsets[slot], varLengthBytes + int(A.readU32Le(offsets[slot])))
   result = (offsets[slot], int(s.slots[slot].width))
 
 proc isDenseColumn*(s: Schema, slot: int): bool {.role: parser, inline,
@@ -169,19 +169,19 @@ proc readTransposed(path: string): Answer[TransposedFile] {.
       return refuse[TransposedFile](path & " is not a transposed file")
     o = o + 1
   o = 5
-  if head.getU16(o) != transposedVersion:
-    return refuse[TransposedFile](path & " is a transposed file of version " & $head.getU16(o) &
+  if head.readU16Le(o) != transposedVersion:
+    return refuse[TransposedFile](path & " is a transposed file of version " & $head.readU16Le(o) &
       "; this build writes version " & $transposedVersion)
   o = o + 2
   result.value.path = path
-  result.value.generation = head.getU64(o); o = o + 8
-  result.value.rowCount = head.getU32(o); o = o + 4
-  result.value.headerBytes = head.getU32(o); o = o + 4
-  n = int(head.getU32(o)); o = o + 4
+  result.value.generation = head.readU64Le(o); o = o + 8
+  result.value.rowCount = head.readU32Le(o); o = o + 4
+  result.value.headerBytes = head.readU32Le(o); o = o + 4
+  n = int(head.readU32Le(o)); o = o + 4
   if n <= 0 or n > 4096:
     return refuse[TransposedFile](path & " declares " & $n & " columns, which cannot be right")
   head = readAt(path, uint64(o), 4)
-  schemaLen = int(head.getU32(0))
+  schemaLen = int(head.readU32Le(0))
   if schemaLen <= 0 or int64(o) + 4 + int64(schemaLen) > size:
     return refuse[TransposedFile](path & " has a truncated schema")
   head = readAt(path, uint64(o + 4), schemaLen)
@@ -193,10 +193,10 @@ proc readTransposed(path: string): Answer[TransposedFile] {.
   so = 0
   while j <= n:
     e = ColumnRegion()
-    e.at = head.getU64(so); so = so + 8
-    e.len = head.getU64(so); so = so + 8
+    e.at = head.readU64Le(so); so = so + 8
+    e.len = head.readU64Le(so); so = so + 8
     e.dense = head[so] != 0'u8; so = so + 1
-    e.width = head.getU32(so); so = so + 4
+    e.width = head.readU32Le(so); so = so + 4
     if e.at + e.len > uint64(size):
       return refuse[TransposedFile](path & " points past its own end; rebuild it")
     if j == 0:
@@ -244,8 +244,8 @@ proc valueSpan*(t: TransposedFile, slot: int,
   pair = readAt(t.path, e.at + uint64(i) * 4'u64, 8)
   if pair.len < 8:
     return (0'u64, 0)
-  result.at = base + uint64(pair.getU32(0))
-  result.len = int(pair.getU32(4)) - int(pair.getU32(0))
+  result.at = base + uint64(pair.readU32Le(0))
+  result.len = int(pair.readU32Le(4)) - int(pair.readU32Le(0))
 
 proc transposedValue*(t: TransposedFile, slot: int,
     i: uint32): ByteSeq {.role: dataFetcher,
@@ -274,7 +274,7 @@ proc offsetTable(blob: ByteSeq, rowCount: uint32): seq[uint32] {.
   var
     i: int = 0
   while i <= int(rowCount) and i * 4 + 4 <= blob.len:
-    result.add blob.getU32(i * 4)
+    result.add blob.readU32Le(i * 4)
     i = i + 1
 
 proc varyingValues(blob: ByteSeq, rowCount: uint32): seq[ByteSeq] {.
@@ -329,10 +329,10 @@ proc transposedRow*(t: TransposedFile, i: uint32): Row {.role: dataFetcher,
   if i >= t.rowCount:
     return Row()
   if t.headerBytes > 0:
-    result.data.addBytes readAt(t.path,
+    result.data.add readAt(t.path,
       t.header.at + uint64(i) * uint64(t.headerBytes), int(t.headerBytes))
   while j < t.columns.len:
-    result.data.addBytes t.transposedValue(j, i)
+    result.data.add t.transposedValue(j, i)
     j = j + 1
 
 proc scanBytes*(t: TransposedFile, slot: int): uint64 {.role: parser, inline,

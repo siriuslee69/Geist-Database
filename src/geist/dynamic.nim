@@ -305,7 +305,7 @@ proc buildRow*(s: Schema, values: Table[string, string],
       reference = refFromText(text)
       W.writeColumn(reference.value)
     of skText, skBytes, skSealed:
-      W.writeColumn(textBytes(text))
+      W.writeColumn(stringToBytes(text))
     of skNull:
       W.writeColumn(@[])
     if number.err.len > 0:
