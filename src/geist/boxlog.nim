@@ -88,24 +88,24 @@ proc nameBytes(B: BoxFile): ByteSeq {.role: helper, inline.} =
 proc sealBody(B: BoxFile, body: openArray[uint8]): ByteSeq {.role: encryptor.} =
   ## B/body: the body as it goes to disk (Def. 2).
   var
-    s: SealedBlob = SealedBlob()
+    s: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
   if B.atRest == nil:
     return @body
   s = sealWithKey(B.atRest.secret, body, nameBytes(B))
   if not s.ok:
     raise newException(IOError, "box record could not be sealed: " & s.err)
-  result = s.data
+  result = s.value
 
 proc openBody(B: BoxFile, body: openArray[uint8]): ByteSeq {.role: decryptor.} =
   ## B/body: the body as it lay on disk.
   var
-    s: SealedBlob = SealedBlob()
+    s: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
   if B.atRest == nil:
     return @body
   s = openWithKey(B.atRest.secret, body, nameBytes(B))
   if not s.ok:
     raise newException(ValueError, "box record does not open with this key")
-  result = s.data
+  result = s.value
 
 proc openBoxBody*(B: BoxFile, body: openArray[uint8]): ByteSeq {.role: decryptor,
     tag: "boxes".} =

@@ -110,18 +110,6 @@ type
     root*: string
     open*: bool
 
-  UserResult* {.role: truthState, tag: "status|types".} = object
-    ok*: bool
-    err*: string
-
-proc userOk(): UserResult {.role: helper, stage: stDone, inline,
-    tag: "cryptoBoundary".} =
-  result.ok = true
-
-proc userErr(err: string): UserResult {.role: helper, inline,
-    tag: "cryptoBoundary".} =
-  result.err = err
-
 proc checkUserName*(name: string): string {.role: sanitizer,
     tag: "cryptoBoundary",
     gives: result.len > 0 or (name.len > 0 and name.len <= maxUserNameBytes).} =
@@ -146,7 +134,7 @@ proc checkUserName*(name: string): string {.role: sanitizer,
 
 proc openUsers*(S: var UserStore, h: GeistHome, app: string,
     c: GeistConfig, password: string = "", readOnly: bool = false,
-    instance: string = ""): UserResult {.role: orchestrator,
+    instance: string = ""): tuple[ok: bool, err: string] {.role: orchestrator,
     tag: "cryptoBoundary|storageIo".} =
   ## S: the store handle, filled in place.
   ## h: this machine's one Geist folder.
@@ -160,11 +148,11 @@ proc openUsers*(S: var UserStore, h: GeistHome, app: string,
   var
     root: string = h.appDir(app, instance) / usersTarget
   if app.len == 0:
-    return userErr("a user store needs an app name")
+    return (false, "a user store needs an app name")
   try:
     createDir(root)
   except CatchableError as exc:
-    return userErr(root & ": " & exc.msg)
+    return (false, root & ": " & exc.msg)
   # `openSession` rather than `openGeist`, which lives in the door module
   # that imports this one. Same call underneath -- `openGeist` only splits
   # a path into a directory and a stem, and this one is already a
@@ -174,26 +162,23 @@ proc openUsers*(S: var UserStore, h: GeistHome, app: string,
   S.instance = instance
   S.root = root
   S.open = true
-  result = userOk()
+  result = (true, "")
 
-proc saveUsers*(S: var UserStore): UserResult {.role: dataWriter,
+proc saveUsers*(S: var UserStore): tuple[ok: bool, err: string] {.role: dataWriter,
     tag: "cryptoBoundary|storageIo|write".} =
   ## S: publish a new generation.
-  var
-    t: tuple[ok: bool, err: string] = (false, "")
   if not S.open:
-    return userErr("user store is not open")
-  t = S.session.save()
-  result = UserResult(ok: t.ok, err: t.err)
+    return (false, "user store is not open")
+  result = S.session.save()
 
-proc closeUsers*(S: var UserStore): UserResult {.role: actor,
+proc closeUsers*(S: var UserStore): tuple[ok: bool, err: string] {.role: actor,
     tag: "cryptoBoundary|lifecycle|storageIo".} =
   ## S: save what is pending and release the lease.
   if not S.open:
-    return userOk()
+    return (true, "")
   S.session.close()
   S.open = false
-  result = userOk()
+  result = (true, "")
 
 proc userRowFor*(s: UserStore, name: string): tuple[found: bool, id: RowId] {.
     role: parser, tag: "cryptoBoundary|read".} =
@@ -226,7 +211,7 @@ proc userExists*(s: UserStore, name: string): bool {.role: parser,
   result = s.getUser(name).found
 
 proc createUser*(S: var UserStore, name, password: string,
-    displayName: string = "", userRole: string = ""): UserResult {.
+    displayName: string = "", userRole: string = ""): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "cryptoBoundary|write".} =
   ## S: the user store, open for writing.
   ## name: the account name, lower-cased on the way in.
@@ -241,16 +226,16 @@ proc createUser*(S: var UserStore, name, password: string,
     hashed: PasswordRecord = default(PasswordRecord)
     r: UserRecord = default(UserRecord)
   if not S.open:
-    return userErr("user store is not open")
+    return (false, "user store is not open")
   # Checked AFTER lower-casing, or `Alice` would be refused for holding a
   # character the stored form never contains.
   if bad.len > 0:
-    return userErr(bad)
+    return (false, bad)
   if S.userExists(who):
-    return userErr("there is already an account called " & who)
+    return (false, "there is already an account called " & who)
   hashed = hashPassword(password)
   if not hashed.ok:
-    return userErr(hashed.err)
+    return (false, hashed.err)
   r.name = who
   r.displayName = (if displayName.len > 0: displayName else: who)
   r.password = hashed.encoded
@@ -262,9 +247,9 @@ proc createUser*(S: var UserStore, name, password: string,
   r.updatedAt = r.createdAt
   r.role = userRole
   discard S.session.put(r)
-  result = userOk()
+  result = (true, "")
 
-proc setPassword*(S: var UserStore, name, password: string): UserResult {.
+proc setPassword*(S: var UserStore, name, password: string): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "cryptoBoundary|write".} =
   ## S/name/password: replace the stored hash.
   ##
@@ -277,53 +262,53 @@ proc setPassword*(S: var UserStore, name, password: string): UserResult {.
     got: tuple[found: bool, value: UserRecord] = (false, default(UserRecord))
     hashed: PasswordRecord = default(PasswordRecord)
   if not S.open:
-    return userErr("user store is not open")
+    return (false, "user store is not open")
   at = S.userRowFor(name)
   if not at.found:
-    return userErr("no account called " & name.toLowerAscii())
+    return (false, "no account called " & name.toLowerAscii())
   got = S.session.byId[:UserRecord](at.id)
   if not got.found:
-    return userErr("no account called " & name.toLowerAscii())
+    return (false, "no account called " & name.toLowerAscii())
   hashed = hashPassword(password)
   if not hashed.ok:
-    return userErr(hashed.err)
+    return (false, hashed.err)
   got.value.password = hashed.encoded
   got.value.updatedAt = getTime().toUnix()
   S.session.set(at.id, got.value)
-  result = userOk()
+  result = (true, "")
 
 proc setDisabled*(S: var UserStore, name: string,
-    disabled: bool): UserResult {.role: dataWriter,
+    disabled: bool): tuple[ok: bool, err: string] {.role: dataWriter,
     tag: "cryptoBoundary|write".} =
   ## S/name/disabled: suspend or restore an account without deleting it.
   var
     at: tuple[found: bool, id: RowId] = (false, default(RowId))
     got: tuple[found: bool, value: UserRecord] = (false, default(UserRecord))
   if not S.open:
-    return userErr("user store is not open")
+    return (false, "user store is not open")
   at = S.userRowFor(name)
   if not at.found:
-    return userErr("no account called " & name.toLowerAscii())
+    return (false, "no account called " & name.toLowerAscii())
   got = S.session.byId[:UserRecord](at.id)
   if not got.found:
-    return userErr("no account called " & name.toLowerAscii())
+    return (false, "no account called " & name.toLowerAscii())
   got.value.disabled = disabled
   got.value.updatedAt = getTime().toUnix()
   S.session.set(at.id, got.value)
-  result = userOk()
+  result = (true, "")
 
-proc deleteUser*(S: var UserStore, name: string): UserResult {.
+proc deleteUser*(S: var UserStore, name: string): tuple[ok: bool, err: string] {.
     role: dataWriter, tag: "cryptoBoundary|delete|write".} =
   ## S/name: a tombstone, so the removal can reach a mirror.
   var
     at: tuple[found: bool, id: RowId] = (false, default(RowId))
   if not S.open:
-    return userErr("user store is not open")
+    return (false, "user store is not open")
   at = S.userRowFor(name)
   if not at.found:
-    return userOk()
+    return (true, "")
   S.session.delete(at.id)
-  result = userOk()
+  result = (true, "")
 
 proc userNames*(s: UserStore): seq[string] {.role: parser,
     tag: "cryptoBoundary|read".} =

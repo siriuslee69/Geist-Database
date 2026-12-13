@@ -57,6 +57,7 @@ import ./types
 import ./secret
 import ./crypto/cipher
 import ./crypto/mac
+import protocols/containers/answer
 
 const
   passwordScheme* = "geist$argon2id$v=1"
@@ -108,16 +109,6 @@ type
     params*: PasswordParams
     salt*: ByteSeq
     hash*: ByteSeq
-    err*: string
-
-  SealedBlob* {.role: truthState, tag: "cryptoBoundary|types".} = object
-    ## Something sealed with a password: the salt it was derived with, the
-    ## ciphertext, and the tag that proves both.
-    ##
-    ## Kept as a type rather than a bare string so a caller cannot lose
-    ## the salt, which is the one part that looks discardable and is not.
-    ok*: bool
-    data*: ByteSeq
     err*: string
 
 proc defaultPasswordParams*(): PasswordParams {.role: configurator, stage: stDone,
@@ -419,7 +410,7 @@ proc splitBlob(magic: string, blob: openArray[uint8]): tuple[ok: bool,
   result.ok = true
 
 proc sealUnder(key: Secret, salt: openArray[uint8], plain: openArray[uint8],
-    aad: openArray[uint8], magic: string): SealedBlob {.role: encryptor,
+    aad: openArray[uint8], magic: string): Answer[ByteSeq] {.role: encryptor,
     tag: "cryptoBoundary|write".} =
   ## key/salt: what the keystream and the tag are derived from.
   ## plain/aad/magic: the bytes, their context, and which kind of blob.
@@ -427,11 +418,10 @@ proc sealUnder(key: Secret, salt: openArray[uint8], plain: openArray[uint8],
     stream: StreamKeys = deriveStreamKeys(key, salt)
     sealed: ByteSeq = applyKeystream(ckCascade, stream, 0'u64, plain)
     tag: ByteSeq = authTag(mkCombined, key, sealed, @salt & @aad)
-  result.data = frameBlob(magic, salt, tag, sealed)
-  result.ok = true
+  result = answer(frameBlob(magic, salt, tag, sealed))
 
 proc openUnder(key: Secret, salt, tag, sealed: openArray[uint8],
-    aad: openArray[uint8], refusal: string): SealedBlob {.role: decryptor,
+    aad: openArray[uint8], refusal: string): Answer[ByteSeq] {.role: decryptor,
     tag: "cryptoBoundary|read".} =
   ## key/salt/tag/sealed/aad: the reverse of `sealUnder`, checked first.
   ## refusal: what to say when the tag does not match.
@@ -442,14 +432,13 @@ proc openUnder(key: Secret, salt, tag, sealed: openArray[uint8],
   var
     stream: StreamKeys = default(StreamKeys)
   if not verifyTag(mkCombined, key, sealed, @salt & @aad, tag):
-    return SealedBlob(err: refusal)
+    return refuse[ByteSeq](refusal)
   stream = deriveStreamKeys(key, salt)
-  result.data = applyKeystream(ckCascade, stream, 0'u64, sealed)
-  result.ok = true
+  result = answer(applyKeystream(ckCascade, stream, 0'u64, sealed))
 
 proc sealWithPassword*(password: string, plain: openArray[uint8],
     aad: openArray[uint8] = [], p: PasswordParams = defaultPasswordParams()):
-    SealedBlob {.role: encryptor,
+    Answer[ByteSeq] {.role: encryptor,
     tag: "cryptoBoundary|write".} =
   ## password: what will be needed to open it.
   ## plain: the bytes to protect.
@@ -467,21 +456,21 @@ proc sealWithPassword*(password: string, plain: openArray[uint8],
     bad: string = checkPassword(password)
     salt: ByteSeq = @[]
   if bad.len > 0:
-    return SealedBlob(err: bad)
+    return refuse[ByteSeq](bad)
   salt = randomSalt()
   result = sealUnder(deriveKey(password, salt, p), salt, plain, aad,
     sealMagic)
 
 proc openWithPassword*(password: string, blob: openArray[uint8],
     aad: openArray[uint8] = [], p: PasswordParams = defaultPasswordParams()):
-    SealedBlob {.role: decryptor,
+    Answer[ByteSeq] {.role: decryptor,
     tag: "cryptoBoundary|read".} =
   ## password/blob/aad/p: the reverse of `sealWithPassword`.
   var
     parts: tuple[ok: bool, salt: ByteSeq, tag: ByteSeq, sealed: ByteSeq,
       err: string] = splitBlob(sealMagic, blob)
   if not parts.ok:
-    return SealedBlob(err: parts.err)
+    return refuse[ByteSeq](parts.err)
   result = openUnder(deriveKey(password, parts.salt, p), parts.salt,
     parts.tag, parts.sealed, aad,
     "wrong password, or the sealed data has been altered")
@@ -496,7 +485,7 @@ proc newSealKey*(): Secret {.role: configurator,
   result = initSecret(randomSalt(sealKeyBytes))
 
 proc sealWithKey*(key: Secret, plain: openArray[uint8],
-    aad: openArray[uint8] = []): SealedBlob {.role: encryptor,
+    aad: openArray[uint8] = []): Answer[ByteSeq] {.role: encryptor,
     tag: "cryptoBoundary|write".} =
   ## key: from `newSealKey`, or `deriveKey` done ONCE for many blobs.
   ## plain/aad: as for `sealWithPassword`.
@@ -506,18 +495,18 @@ proc sealWithKey*(key: Secret, plain: openArray[uint8],
   ## happened once, when the key was made. A fresh 24-byte nonce per blob
   ## keeps every keystream different.
   if key.len < 16:
-    return SealedBlob(err: "a sealing key must be at least 16 bytes")
+    return refuse[ByteSeq]("a sealing key must be at least 16 bytes")
   result = sealUnder(key, randomSalt(sealNonceBytes), plain, aad,
     keySealMagic)
 
 proc openWithKey*(key: Secret, blob: openArray[uint8],
-    aad: openArray[uint8] = []): SealedBlob {.role: decryptor,
+    aad: openArray[uint8] = []): Answer[ByteSeq] {.role: decryptor,
     tag: "cryptoBoundary|read".} =
   ## key/blob/aad: the reverse of `sealWithKey`.
   var
     parts: tuple[ok: bool, salt: ByteSeq, tag: ByteSeq, sealed: ByteSeq,
       err: string] = splitBlob(keySealMagic, blob)
   if not parts.ok:
-    return SealedBlob(err: parts.err)
+    return refuse[ByteSeq](parts.err)
   result = openUnder(key, parts.salt, parts.tag, parts.sealed, aad,
     "wrong key, or the sealed data has been altered")

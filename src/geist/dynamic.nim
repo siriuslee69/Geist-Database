@@ -37,12 +37,6 @@ proc slotKindFromName*(s: string): Answer[SlotKind] {.
   else:
     result = Answer[SlotKind](ok: false, value: skNull, err: "unknown field type '" & s & "'; expected int, float, text, bytes or ref")
 
-proc isVariableSlot*(k: SlotKind): bool {.role: parser, inline,
-    tag: "cli|read".} =
-  ## k: slot kind whose bytes live in the overflow region rather than the
-  ## 8-byte fixed slot.
-  result = k in {skText, skBytes, skSealed, skRef}
-
 const
   slotKindWords*: array[SlotKind, string] = ["null", "int", "float", "text",
     "bytes", "sealed", "ref"]

@@ -40,41 +40,41 @@ suite "bytes with a key":
   test "what goes in comes out":
     var
       key: Secret = newSealKey()
-      sealed: SealedBlob = sealWithKey(key, bytesOf("hello"), bytesOf("ctx"))
-      opened: SealedBlob = default(SealedBlob)
+      sealed: Answer[ByteSeq] = sealWithKey(key, bytesOf("hello"), bytesOf("ctx"))
+      opened: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
     check sealed.ok
-    opened = openWithKey(key, sealed.data, bytesOf("ctx"))
+    opened = openWithKey(key, sealed.value, bytesOf("ctx"))
     check opened.ok
-    check opened.data == bytesOf("hello")
+    check opened.value == bytesOf("hello")
 
   # {.testKind: tkEdgeCase, covers: "openWithKey".}
   test "wrong key, wrong context and a changed byte are one refusal":
     var
       key: Secret = newSealKey()
       other: Secret = newSealKey()
-      sealed: SealedBlob = sealWithKey(key, bytesOf("hello"), bytesOf("a"))
+      sealed: Answer[ByteSeq] = sealWithKey(key, bytesOf("hello"), bytesOf("a"))
       tampered: seq[uint8] = @[]
-    check not openWithKey(other, sealed.data, bytesOf("a")).ok
-    check not openWithKey(key, sealed.data, bytesOf("b")).ok
-    tampered = sealed.data
+    check not openWithKey(other, sealed.value, bytesOf("a")).ok
+    check not openWithKey(key, sealed.value, bytesOf("b")).ok
+    tampered = sealed.value
     tampered[^1] = tampered[^1] xor 1'u8
     check not openWithKey(key, tampered, bytesOf("a")).ok
-    check openWithKey(other, sealed.data, bytesOf("a")).err ==
+    check openWithKey(other, sealed.value, bytesOf("a")).err ==
       openWithKey(key, tampered, bytesOf("a")).err
 
   # {.testKind: tkProperty, covers: "sealWithKey".}
   test "the same bytes sealed twice never look alike":
     var
       key: Secret = newSealKey()
-    check sealWithKey(key, bytesOf("same")).data !=
-      sealWithKey(key, bytesOf("same")).data
+    check sealWithKey(key, bytesOf("same")).value !=
+      sealWithKey(key, bytesOf("same")).value
 
   # {.testKind: tkEdgeCase, covers: "openWithKey, openWithPassword".}
   test "a blob of the other kind, or too short, is refused by its shape":
     var
       key: Secret = newSealKey()
-      byPassword: SealedBlob = sealWithPassword("long enough pw", bytesOf("x"))
-    check openWithKey(key, byPassword.data).err.contains("wrong magic")
+      byPassword: Answer[ByteSeq] = sealWithPassword("long enough pw", bytesOf("x"))
+    check openWithKey(key, byPassword.value).err.contains("wrong magic")
     check openWithKey(key, @[1'u8, 2]).err.contains("too short")
     check not openWithKey(key, bytesOf("GSK1") & @[200'u8, 1, 2]).ok
 
@@ -89,11 +89,11 @@ suite "objects":
   test "every kind of field survives, lists and tables included":
     var
       key: Secret = newSealKey()
-      sealed: SealedBlob = sealObject(sampleEntry(), key, "vault/alice")
+      sealed: Answer[ByteSeq] = sealObject(sampleEntry(), key, "vault/alice")
       opened: Answer[Entry] =
         default(Answer[Entry])
     check sealed.ok
-    opened = openObject[Entry](sealed.data, key, "vault/alice")
+    opened = openObject[Entry](sealed.value, key, "vault/alice")
     check opened.ok
     check opened.value == sampleEntry()
 
@@ -101,26 +101,26 @@ suite "objects":
   test "an object sealed for one record does not open for another":
     var
       key: Secret = newSealKey()
-      sealed: SealedBlob = sealObject(sampleEntry(), key, "vault/alice")
-    check not openObject[Entry](sealed.data, key, "vault/bob").ok
+      sealed: Answer[ByteSeq] = sealObject(sampleEntry(), key, "vault/alice")
+    check not openObject[Entry](sealed.value, key, "vault/bob").ok
 
   # {.testKind: tkEdgeCase, covers: "openObject".}
   test "an object of another type is refused by name":
     var
       key: Secret = newSealKey()
-      sealed: SealedBlob = sealObject(sampleEntry(), key)
+      sealed: Answer[ByteSeq] = sealObject(sampleEntry(), key)
       wrong: Answer[Other] =
         default(Answer[Other])
-    wrong = openObject[Other](sealed.data, key)
+    wrong = openObject[Other](sealed.value, key)
     check not wrong.ok
     check wrong.err.contains("site")
 
   # {.testKind: tkUnit, covers: "sealObjectWithPassword, openObjectWithPassword".}
   test "by password":
     var
-      sealed: SealedBlob = sealObjectWithPassword(sampleEntry(),
+      sealed: Answer[ByteSeq] = sealObjectWithPassword(sampleEntry(),
         "a long passphrase")
     check sealed.ok
-    check openObjectWithPassword[Entry](sealed.data,
+    check openObjectWithPassword[Entry](sealed.value,
       "a long passphrase").value == sampleEntry()
-    check not openObjectWithPassword[Entry](sealed.data, "wrong one").ok
+    check not openObjectWithPassword[Entry](sealed.value, "wrong one").ok

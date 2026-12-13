@@ -238,6 +238,14 @@ proc parseParts(sig: string): seq[tuple[algorithm, hex: string]] {.role: parser.
     else:
       result.add (algorithm: part[0 ..< at], hex: part[at + 1 .. ^1])
 
+proc keyFor(K: seq[TrustedKey], algorithm: string): int {.role: parser.} =
+  ## K/algorithm: where the last key of this algorithm stands in K, or -1.
+  var
+    i: int = K.len - 1
+  while i >= 0 and K[i].algorithm != algorithm:
+    i = i - 1
+  result = i
+
 proc trustOf*(note: SidecarNote, table: TrustTable): NoteTrust {.role: parser,
     tag: "cryptoBoundary|read".} =
   ## note/table: how much this note's signature is worth (Def. 1 to Def. 3). A note with
@@ -247,8 +255,7 @@ proc trustOf*(note: SidecarNote, table: TrustTable): NoteTrust {.role: parser,
     trusted: seq[TrustedKey] = keysOf(table, signer)
     parts: seq[tuple[algorithm, hex: string]] = @[]
     msg: ByteSeq = @[]
-    key: TrustedKey = TrustedKey()
-    found: bool = false
+    at: int = -1
   if note.sig.len == 0 or trusted.len == 0:
     return ntUnsigned
   parts = parseParts(note.sig)
@@ -256,13 +263,8 @@ proc trustOf*(note: SidecarNote, table: TrustTable): NoteTrust {.role: parser,
     return ntBad
   msg = textBytes(noteSignedText(note.fields))
   for p in parts:
-    found = false
-    for k in trusted:
-      if k.algorithm == p.algorithm:
-        key = k
-        found = true
-    if not found:
-      return ntBad
-    if not verifyWith(p.algorithm, msg, unhexText(p.hex), key.publicKey):
+    at = trusted.keyFor(p.algorithm)
+    if at < 0 or
+        not verifyWith(p.algorithm, msg, unhexText(p.hex), trusted[at].publicKey):
       return ntBad
   result = ntSigned

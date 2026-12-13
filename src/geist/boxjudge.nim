@@ -151,8 +151,7 @@ proc countDisagreement(W: var OrderedTable[string, WriterRhythm],
     most = mostSaid(V)
     for v in V:
       W[v.writer].vouched = W[v.writer].vouched + 1
-      if most.len > 0 and v.value != most:
-        W[v.writer].disagreed = W[v.writer].disagreed + 1
+      W[v.writer].disagreed = W[v.writer].disagreed + ord(most.len > 0 and v.value != most)
 
 proc flagsOf(W: WriterRhythm, R: JudgeRule): seq[string] {.role: parser.} =
   ## W/R: which of the three flags this writer earns.

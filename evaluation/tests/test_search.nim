@@ -68,7 +68,7 @@ suite "a plain store, read from disk":
 
 suite "the live view":
 
-  # {.testKind: tkRegression, covers: "openStore|typedSeekSource|rowObject".}
+  # {.testKind: tkRegression, covers: "openStore|typedSeekSource|rowObjectFollowing".}
   test "an updated row is searched at its newest version, and a removed row is not searched":
     var
       dir = getTempDir() / "geist_search_live"
@@ -198,7 +198,7 @@ proc sidecarPayloads(dir: string): seq[string] {.role: helper.} =
 
 suite "sidecars":
 
-  # {.testKind: tkRegression, covers: "rowObject|typedSeekSource|searchStore".}
+  # {.testKind: tkRegression, covers: "rowObjectFollowing|typedSeekSource|searchStore".}
   test "a capped column's long value is searched by its real text, not by its reference":
     var
       cfg: GeistConfig = appConfig()

@@ -79,13 +79,6 @@ proc transposedPath*(baseDir, baseName: string, n: uint64): string {.
   ## baseDir/baseName/n: the transposed artifact of one generation.
   result = baseDir / (baseName & transposedSuffix & generationSuffix(n))
 
-proc liveTransposedPath*(baseDir: string,
-    baseName: string = "main"): string {.role: parser,
-    tag: "db|read|storageIo".} =
-  ## baseDir/baseName: the transposed file matching the live generation.
-  ## It may not exist -- that is `tsAbsent`, not an error.
-  result = transposedPath(baseDir, baseName, liveGeneration(baseDir))
-
 proc existingTransposed*(baseDir: string,
     baseName: string = "main"): tuple[path: string, generation: uint64] {.
     role: parser, tag: "db|read|storageIo".} =

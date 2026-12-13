@@ -181,16 +181,16 @@ suite "sealing something that is not a store":
       sealed = sealWithPassword("hunter2", cast[seq[uint8]]("a secret"),
         [], cheap())
     check sealed.ok
-    var opened = openWithPassword("hunter2", sealed.data, [], cheap())
+    var opened = openWithPassword("hunter2", sealed.value, [], cheap())
     check opened.ok
-    check cast[string](opened.data) == "a secret"
+    check cast[string](opened.value) == "a secret"
 
   # {.testKind: tkEdgeCase.}
   test "the plaintext is not in the blob":
     var sealed = sealWithPassword("hunter2",
       cast[seq[uint8]]("MARKER-DO-NOT-FIND"), [], cheap())
     check sealed.ok
-    check "MARKER" notin cast[string](sealed.data)
+    check "MARKER" notin cast[string](sealed.value)
 
   # {.testKind: tkEdgeCase.}
   test "the salt travels with it, so nothing has to be kept beside it":
@@ -199,17 +199,17 @@ suite "sealing something that is not a store":
       second = sealWithPassword("hunter2", cast[seq[uint8]]("x"), [], cheap())
     # Two seals of one plaintext under one password differ, because the
     # salt is fresh each time.
-    check first.data != second.data
-    check openWithPassword("hunter2", first.data, [], cheap()).ok
-    check openWithPassword("hunter2", second.data, [], cheap()).ok
+    check first.value != second.value
+    check openWithPassword("hunter2", first.value, [], cheap()).ok
+    check openWithPassword("hunter2", second.value, [], cheap()).ok
 
   # {.testKind: tkEdgeCase.}
   test "a wrong password and a tampered blob give the same answer":
     var
       sealed = sealWithPassword("hunter2", cast[seq[uint8]]("a secret"),
         [], cheap())
-      wrongPw = openWithPassword("hunter3", sealed.data, [], cheap())
-    var torn = sealed.data
+      wrongPw = openWithPassword("hunter3", sealed.value, [], cheap())
+    var torn = sealed.value
     torn[^1] = torn[^1] xor 0xFF'u8
     var tampered = openWithPassword("hunter2", torn, [], cheap())
     check not wrongPw.ok
@@ -224,10 +224,10 @@ suite "sealing something that is not a store":
       sealed = sealWithPassword("hunter2", cast[seq[uint8]]("alice's"),
         cast[seq[uint8]]("alice"), cheap())
     check sealed.ok
-    check openWithPassword("hunter2", sealed.data,
+    check openWithPassword("hunter2", sealed.value,
       cast[seq[uint8]]("alice"), cheap()).ok
     # The same blob, claimed to be bob's, does not open.
-    check not openWithPassword("hunter2", sealed.data,
+    check not openWithPassword("hunter2", sealed.value,
       cast[seq[uint8]]("bob"), cheap()).ok
 
   # {.testKind: tkEdgeCase.}
@@ -247,6 +247,6 @@ suite "sealing something that is not a store":
   test "empty plaintext round-trips":
     var sealed = sealWithPassword("hunter2", @[], [], cheap())
     check sealed.ok
-    var opened = openWithPassword("hunter2", sealed.data, [], cheap())
+    var opened = openWithPassword("hunter2", sealed.value, [], cheap())
     check opened.ok
-    check opened.data.len == 0
+    check opened.value.len == 0

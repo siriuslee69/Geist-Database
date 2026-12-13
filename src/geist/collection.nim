@@ -161,21 +161,13 @@ proc compact*[T](C: var Collection[T]): Answer[uint32] {.
   ## Nothing visible changes; the file gets smaller.
   result = C.session.compact()
 
-proc sweepSidecar*[T](C: var Collection[T]): tuple[ok: bool, removed: int,
-    bytes: uint64, err: string] {.role: orchestrator,
+proc sweepSidecar*[T](C: var Collection[T]): Swept {.role: orchestrator,
     tag: "appApi|db|sidecar|write", discardable.} =
   ## C: collection whose orphaned sidecar payloads are deleted.
   ##
   ## Run it after `compact`: a value referenced by a superseded version
   ## still in the log is not orphaned, it is history.
   result = C.session.sweepSidecar()
-
-proc autoSaves*[T](C: Collection[T]): bool {.role: parser, inline,
-    tag: "appApi|db|read".} =
-  ## C: collection reporting whether a mutation reaches disk by itself.
-  ## True for the interval mode too: it flushes without being asked, just
-  ## not on every write.
-  result = C.session.config.writeMode in {wmOnChange, wmInterval}
 
 proc `[]`*[T](C: Collection[T], i: int): T {.role: parser,
     tag: "appApi|db|read".} =
@@ -253,13 +245,6 @@ proc isWritable*[T](C: Collection[T]): bool {.role: parser, inline,
   ## False when another process holds the write lease -- ask BEFORE offering
   ## the user an edit button, rather than after catching the exception.
   result = not C.session.readOnly
-
-proc blockedBy*[T](C: Collection[T]): string {.role: parser, inline,
-    tag: "appApi|db|read|status".} =
-  ## C: collection naming who holds the write lease, empty when nobody does.
-  ## Show this: "held by pid 4711 on thinkpad" is something a person can act
-  ## on, and "read-only" is not.
-  result = C.session.leaseHolder
 
 proc artifacts*[T](C: Collection[T]): seq[string] {.role: parser, inline,
     tag: "appApi|backup|db|read".} =

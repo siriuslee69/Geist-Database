@@ -253,12 +253,12 @@ proc openedText(n: JsonNode, name: string, form: BinaryForm,
   ## form/key: how its bytes were written, and what opens them.
   var
     blob: CellText = binaryText(n, form)
-    opened: SealedBlob = SealedBlob()
+    opened: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
   if not blob.ok:
     return blob
   opened = openWithKey(key, textBytes(blob.value),
     textBytes(sealContext & name))
-  result = if opened.ok: answer(bytesText(opened.data))
+  result = if opened.ok: answer(bytesText(opened.value))
            else: refuse[string]("cannot open the sealed value: " & opened.err)
 
 proc decodeCell(s: Schema, j: int, n: JsonNode, style: TableTextStyle,

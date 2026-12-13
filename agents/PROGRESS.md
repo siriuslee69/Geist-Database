@@ -1,4 +1,27 @@
-Commit Message: Box mode live (values in memory only) and boxjudge (who plays like a program)
+Commit Message: One answer shape, flat routines, nothing unused
+
+## 2026-12-13 Otter's list worked off
+
+What changed for a caller:
+
+```text
+  before                               now
+  ───────────────────────────────────  ──────────────────────────────────────────
+  SealedBlob {ok, data, err}           Answer[ByteSeq]: `.data` is now `.value`
+  UserResult {ok, err}                 tuple[ok: bool, err: string], as elsewhere
+  tuple[ok, removed, bytes, err]       the same, with a name: Swept
+  searchSealed, rowObject, entryAt,    gone: nothing in any repository called them
+    parseHashKind, hashName, autoSaves,
+    blockedBy, liveTransposedPath,
+    variableColumn, isVariableSlot,
+    geistVersion
+```
+
+Inside: storage (speed test, drives), trust, keyring, sweep and judge are flat;
+folder notes are read from the one check instead of reading the file again. Eris,
+Fjord and Niri-Nim name SealedBlob and UserResult: they change on their next pin.
+547 tests and all examples pass. Findings that were wrong were mended in Otter
+(its PROGRESS, same day), not marked here.
 
 ## 2026-12-13 Live boxes and the judge
 
@@ -32,7 +55,6 @@ Otter flags Session.dirty between appendPacked and save. This transition
 is intentional. A failed save must leave the session dirty for retry,
 and a successful durable save clears it.
 
-
 ## 2026-12-12 Plan
 
 Simplify row mapping and read appended fields safely. Check the existing public calls with regression tests, compare release timings with Otter and review its findings against the source.
@@ -54,7 +76,6 @@ Simplify row mapping and read appended fields safely. Check the existing public 
   two strings), 30,000 calls per sample, 13 samples, median of five paired
   runs. Reads went from 205 to 179 ns and writes from 334 to 318 ns.
   These are row timings in memory. The Fylgia pin still needs publication.
-
 
 ## 2026-12-08 Answer[T] replaces the hand-made (ok, X, err) tuples
 
@@ -79,7 +100,6 @@ tuple type, which belongs to that repository.
 Not changed: tuples with two or more values beside ok and err (they need a named
 object first) and the 11 declared result objects (KeyResult, UserResult, ...).
 
-
 ## 2026-11-19 Grant results
 
 - Give `grant` the same `ok` and `err` result as `saveGrants`. Update the
@@ -93,7 +113,6 @@ object first) and the 11 declared result objects (KeyResult, UserResult, ...).
 - examples/geist_boxes.nim.
 - Not touched: the nesting Otter reports in dynamic.nim, storage.nim, trust.nim,
   keyring.nim (older code, no finding against its behaviour).
-
 
 ## 2026-11-09 Geist side built (docs/BOXES.md)
 
@@ -113,7 +132,6 @@ object first) and the 11 declared result objects (KeyResult, UserResult, ...).
 
 Removed the stale untracked submodules/Bifrost-ExchangeProtocols copy: Geist has
 no network code and no dependency on Bifrost.
-
 
 ## 2026-11-09 PLAN: what goes where, and why (written before any code)
 
@@ -203,7 +221,6 @@ Nebel
 Dropped from the earlier idea: replacing Geist's disk access with network places.
 Nebel now calls Geist the normal way, so Geist needs no change for that.
 
-
 ## 2026-11-01 Blind store
 
 What was asked: simple databases that keep data the owner sealed themselves. The host
@@ -272,7 +289,6 @@ Not done:
 
 - Geist does not know what a note's fields mean. The holder, the address and the
   database are nebel's fields, read by nebel's provider.
-
 
 ## 2026-10-30 Storage paths, tracking, CLI, remote locators, wire rows
 
@@ -784,7 +800,6 @@ Last big change or problem encountered:
   exist. The nix job had the same problem and got the same treatment; it
   also never linked `Rune-Pragmas`, so `nix-build` could not have
   compiled a single module.
-
 
 ## 2026-08-09 README At The Byte Level
 
@@ -1345,7 +1360,6 @@ Last big change or problem encountered:
   each save started a fresh rotation that never rotated -- one .b1 per
   generation, growing forever. Found by the sidecar sweep, which needed
   to enumerate slots and could not.
-
 
 ## 2026-08-02 CLI, Daemon, Meta/Journal Sealing
 

@@ -1290,8 +1290,8 @@ kept by another program, a game save, a record inside a message:
 ```nim
 var key = newSealKey()                       # keep it in the OS keystore
 var blob = sealObject(entry, key, aad = "vault/alice")
-# ... write blob.data wherever you like ...
-var back = openObject[Entry](blob.data, key, aad = "vault/alice")
+# ... write blob.value wherever you like ...
+var back = openObject[Entry](blob.value, key, aad = "vault/alice")
 ```
 
 ```text

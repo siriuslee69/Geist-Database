@@ -39,6 +39,10 @@ import protocols/containers/answer
 ## between generations. That sharing is what makes them cheap and it is
 ## also why a sweep must look inside every slot before deleting anything.
 
+type
+  Swept* = tuple[ok: bool, removed: int, bytes: uint64, err: string]
+    ## What a sweep did: how many payloads went, and the bytes that freed.
+
 proc externalRefsOf(s: Schema, raw: openArray[uint8],
     into: var seq[string]) {.role: parser, tag: "db|read|sidecar".} =
   ## s/raw/into: the sidecar locator of every column of one row that
@@ -84,6 +88,21 @@ proc allExist(A: openArray[string]): bool {.role: parser, inline,
       return false
   result = true
 
+proc copySlot(s: Session, src: openArray[string], scratch: string,
+    g: Generation) {.role: dataWriter, tag: "backup|storageIo|write".} =
+  ## s/src/scratch/g: one backup set laid out in `scratch` as generation 1. It
+  ## belongs to the same folder, so it carries the folder's files and parameters
+  ## too; without them the copy would fail its own check.
+  createDir(scratch)
+  copyFile(src[0], g.dataPath)
+  for f in [folderVersionName, folderPermissionsName, s.baseName & paramsSuffix]:
+    if fileExists(s.baseDir / f):
+      copyFile(s.baseDir / f, scratch / f)
+  if s.encrypted:
+    copyFile(src[1], g.keyPath)
+    copyFile(src[2], g.ledgerPath)
+  discard commitManifest(scratch, 1'u64)
+
 proc refsInSlot(s: Session, slot: int, src: openArray[string]): Answer[seq[string]] {.
     role: parser,
     tag: "backup|db|read|sidecar".} =
@@ -97,17 +116,7 @@ proc refsInSlot(s: Session, slot: int, src: openArray[string]): Answer[seq[strin
     other: Session = default(Session)
   try:
     removeDir(scratch)
-    createDir(scratch)
-    copyFile(src[0], g.dataPath)
-    # The scratch copy belongs to the same folder, so it carries the folder's
-    # files and parameters too; without them the copy would fail its own check.
-    for f in [folderVersionName, folderPermissionsName, s.baseName & paramsSuffix]:
-      if fileExists(s.baseDir / f):
-        copyFile(s.baseDir / f, scratch / f)
-    if s.encrypted:
-      copyFile(src[1], g.keyPath)
-      copyFile(src[2], g.ledgerPath)
-    discard commitManifest(scratch, 1'u64)
+    s.copySlot(src, scratch, g)
     other = openSessionWithSchema(scratch, s.baseName, Schema(), s.config,
       s.password, readOnly = true)
     result = answer(other.sidecarRefs())
@@ -168,8 +177,7 @@ proc sweepRoot(root: string, reachable: seq[string]): tuple[removed: int,
     except CatchableError:
       discard
 
-proc sweepSidecar*(S: var Session): tuple[ok: bool, removed: int,
-    bytes: uint64, err: string] {.role: orchestrator,
+proc sweepSidecar*(S: var Session): Swept {.role: orchestrator,
     tag: "appApi|db|maintenance|sidecar|write".} =
   ## S: session whose sidecar payloads are reclaimed.
   ##

@@ -79,6 +79,12 @@ suite "the memory provider":
     check k.drop("master").ok
     check k.status("master") == ksAbsent
 
+  # {.testKind: tkUnit, covers: "closeKeystore".}
+  test "closing it wipes and forgets every secret":
+    check k.put("master", bytes("hunter2")).ok
+    k.closeKeystore()
+    check k.status("master") == ksAbsent
+
 suite "the file provider":
 
   setup:

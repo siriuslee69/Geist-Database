@@ -86,7 +86,7 @@ type
     read*: BoxAccess
     write*: BoxAccess
     mode*: BoxMode
-    blind*: bool
+    blind*: bool  # otter: field keep Geist only stores it; the program that seals the items (Nebel app_box) reads it
     signed*: bool
     keepMs*: uint64
       ## how long an item is kept; 0 = until it is deleted

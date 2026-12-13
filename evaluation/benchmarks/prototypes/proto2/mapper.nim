@@ -54,29 +54,26 @@ proc findNode(N: seq[Node], t: NameTable, nm: string): int {.role: parser.} =
   for i in 0 ..< N.len:
     if t.name(N[i].nameId) == nm: return i
 
+proc takeNode[V](v: var V, N: seq[Node], at: int) {.role: parser.} =
+  ## v/N/at: the field filled from its node; left alone when there is none (at -1)
+  ## or when it is of another kind.
+  if at < 0: return
+  when V is seq[uint8]:
+    if N[at].kind == nkBytes: v = N[at].bytes
+  elif V is string:
+    if N[at].kind == nkText: v = N[at].text
+  elif V is SomeFloat:
+    if N[at].kind == nkFloat: v = V(N[at].f)
+  elif V is bool:
+    if N[at].kind == nkInt: v = N[at].num != 0
+  else:
+    if N[at].kind == nkInt: v = V(N[at].num)
+
 proc fromNodes*[T: object](N: seq[Node], t: NameTable,
     prefix: string = ""): T {.role: parser.} =
   for fa, va in fieldPairs(result):
-    var
-      na = if prefix.len > 0: prefix & "." & fa else: fa
-      i = -1
-    when va is seq[uint8]:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkBytes: va = N[i].bytes
-    elif va is enum:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkInt: va = type(va)(N[i].num)
-    elif va is object:
+    var na = if prefix.len > 0: prefix & "." & fa else: fa
+    when va is object:
       va = fromNodes[type(va)](N, t, na)
-    elif va is string:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkText: va = N[i].text
-    elif va is bool:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkInt: va = N[i].num != 0
-    elif va is SomeFloat:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkFloat: va = type(va)(N[i].f)
     else:
-      i = findNode(N, t, na)
-      if i >= 0 and N[i].kind == nkInt: va = type(va)(N[i].num)
+      takeNode(va, N, findNode(N, t, na))

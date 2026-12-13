@@ -261,7 +261,7 @@ proc cmdSweep*(o: Options) {.role: actor,
   ## let go of it.
   var
     db: Session = default(Session)
-    swept: tuple[ok: bool, removed: int, bytes: uint64, err: string] =
+    swept: Swept =
       (false, 0, 0'u64, "")
   db = openDirect(o, forWriting = true)
   swept = db.sweepSidecar()

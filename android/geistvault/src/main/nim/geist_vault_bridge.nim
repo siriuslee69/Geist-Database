@@ -169,7 +169,7 @@ proc vaultCall*(text: string): int32 {.role: orchestrator.} =
     except CatchableError:
       result = failure(-3, getCurrentExceptionMsg())
 
-proc lastAnswer*(): string {.role: parser.} =
+proc lastAnswer*(): string {.role: parser, stage: stDone.} =
   ## The JSON answer to the most recent call.
   withLock gate:
     result = answer

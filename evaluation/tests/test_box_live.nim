@@ -155,3 +155,14 @@ suite "judge":
         item("bob", "agree/1/ff/alice", T)])
     check J.len == 1
     check J[0].items == 3 and J[0].vouched == 1
+
+  # {.testKind: tkIntegration, covers: "judgeBox".}
+  test "a box on a shelf is judged for who may read it, refused for a stranger":
+    var
+      S: BoxShelf = fresh("judged")
+      got: Answer[seq[WriterRhythm]] = default(Answer[seq[WriterRhythm]])
+    check S.putBoxItem("here", "room", "bob", "ship/bob", textBytes("3,4"), 0, T).ok
+    got = S.judgeBox("here", "room", "alice", T)
+    check got.ok and got.value.len == 1 and got.value[0].writer == "bob"
+    check not S.judgeBox("here", "room", "mallory", T).ok
+    S.closeShelf()

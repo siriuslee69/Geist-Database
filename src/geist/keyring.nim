@@ -304,24 +304,28 @@ proc sealedRow*(K: Keyrings, name, rowKey: string): seq[uint8] {.role: dataFetch
     return @[]
   result = C.rows[int(C.rowOffsets[pos]) ..< int(C.rowOffsets[pos + 1])]
 
+proc saveRing(K: var Keyrings, i: int): tuple[ok: bool, err: string] {.
+    role: dataWriter, tag: "keyring|storageIo|write".} =
+  ## K/i: one changed ring onto the disk, compacted first when its old versions
+  ## outnumber its live rows, so edits do not grow the file without end.
+  if K.rings[i].session.logCount() > 2'u32 * K.rings[i].session.entryCount():
+    discard K.rings[i].session.compact()
+  result = K.rings[i].session.save()
+  if not result.ok:
+    return (false, "ring " & K.rings[i].name & ": " & result.err)
+  K.writeRowMap(i)
+  K.rings[i].dirty = false
+
 proc save*(K: var Keyrings): tuple[ok: bool, err: string] {.role: orchestrator,
     tag: "appApi|keyring|storageIo|write".} =
-  ## K: writes every unlocked ring that changed, and only those. A ring
-  ## whose old versions outnumber its live rows is compacted first, so
-  ## edits do not grow the file without end.
+  ## K: writes every unlocked ring that changed, and only those. It stops at
+  ## the first ring that cannot be written, and says which.
   var
     i: int = 0
-    r: tuple[ok: bool, err: string] = (true, "")
   result = (true, "")
-  while i < K.rings.len:
+  while i < K.rings.len and result.ok:
     if K.rings[i].open and K.rings[i].dirty:
-      if K.rings[i].session.logCount() > 2'u32 * K.rings[i].session.entryCount():
-        discard K.rings[i].session.compact()
-      r = K.rings[i].session.save()
-      if not r.ok:
-        return (false, "ring " & K.rings[i].name & ": " & r.err)
-      K.writeRowMap(i)
-      K.rings[i].dirty = false
+      result = K.saveRing(i)
     i = i + 1
 
 proc lock*(K: var Keyrings, name: string) {.role: actor,

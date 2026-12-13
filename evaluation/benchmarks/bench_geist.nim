@@ -191,64 +191,35 @@ proc buildFixture(root, name: string, n: int,
   result = col.session.dataPath()
   col.close()
 
-proc benchWrite() {.role: orchestrator, testKind: tkBenchmark.} =
+proc timedWrite(label: string, rows: int, c: GeistConfig, password: string = "",
+    each: bool = false, note: string = "") {.role: orchestrator, testKind: tkBenchmark.} =
+  ## label/note: the words of the printed line. rows: how many are written.
+  ## c/password: the store. each: save after every row instead of once.
   var
-    plainRoot = benchRoot("wplain")
-    encRoot = benchRoot("wenc")
-    started: int64 = 0
+    root: string = benchRoot("write")
+    started: int64 = monotonicTick()
     elapsed: int64 = 0
+    col: Collection[Reading] = openCollection[Reading](root, "r", c, password, each)
+    i: int = 0
+  while i < rows:
+    col.add Reading(sensor: i mod 16, value: i, at: i, flags: 0)
+    i = i + 1
+  doAssert each or col.save().ok
+  col.close()
+  elapsed = monotonicTick() - started
+  echo &"  {label:<18} {elapsed div 1_000_000:>6} ms   " &
+    &"{float(rows) / (float(elapsed) / 1e9):>12.0f} rows/s   {note}"
+  removeDir(root)
 
+proc benchWrite() {.role: orchestrator, testKind: tkBenchmark.} =
+  ## autoSave writes the whole file per row: the last line is the cost of NOT
+  ## batching, and it is why `add(openArray)` saves once at the end.
   echo "--- write throughput (", ioRows, " rows, one save at the end)"
-
-  started = monotonicTick()
-  block:
-    var
-      col = openCollection[Reading](plainRoot, "r", appConfig(), "", false)
-      i = 0
-    while i < ioRows:
-      col.add Reading(sensor: i mod 16, value: i, at: i, flags: 0)
-      i = i + 1
-    doAssert col.save().ok
-    col.close()
-  elapsed = monotonicTick() - started
-  echo &"  plain            {elapsed div 1_000_000:>6} ms   " &
-    &"{float(ioRows) / (float(elapsed) / 1e9):>12.0f} rows/s"
-
-  started = monotonicTick()
-  block:
-    var col = openCollection[Reading](encRoot, "r", secureAppConfig(), "pw",
-      false)
-    var i = 0
-    while i < ioRows:
-      col.add Reading(sensor: i mod 16, value: i, at: i, flags: 0)
-      i = i + 1
-    doAssert col.save().ok
-    col.close()
-  elapsed = monotonicTick() - started
-  echo &"  cascade+combined {elapsed div 1_000_000:>6} ms   " &
-    &"{float(ioRows) / (float(elapsed) / 1e9):>12.0f} rows/s"
-
-  # autoSave writes the whole file per row: this is the cost of NOT
-  # batching, and it is why `add(openArray)` saves once at the end.
-  started = monotonicTick()
-  block:
-    var
-      root = benchRoot("wauto")
-      col = openCollection[Reading](root, "r", appConfig(), "", true)
-      i = 0
-    while i < 200:
-      col.add Reading(sensor: i, value: i, at: i, flags: 0)
-      i = i + 1
-    col.close()
-    removeDir(root)
-  elapsed = monotonicTick() - started
-  echo &"  autoSave, 200 rows {elapsed div 1_000_000:>4} ms   " &
-    &"{float(200) / (float(elapsed) / 1e9):>12.0f} rows/s   " &
-    "(one full file write per row)"
+  timedWrite("plain", ioRows, appConfig())
+  timedWrite("cascade+combined", ioRows, secureAppConfig(), "pw")
+  timedWrite("autoSave, 200 rows", 200, appConfig(), each = true,
+    note = "(one full file write per row)")
   echo ""
-
-  removeDir(plainRoot)
-  removeDir(encRoot)
 
 proc benchRead() {.role: orchestrator, testKind: tkBenchmark.} =
   var
@@ -367,15 +338,17 @@ type
     ## profile against packed's 4-byte length prefix, eight times over.
     a*, b*, c*, d*, e*, f*, g*, h*: string
 
-proc fileSizeOf[T](root: string, c: GeistConfig, rows: seq[T]): int64 {.
-    role: dataWriter.} =
+proc fileSizeOf[T](root: string, c: GeistConfig, rows: seq[T],
+    keep: bool = false): int64 {.role: dataWriter.} =
+  ## root/c/rows: a store written once. Its size on disk. keep: leave it there.
   removeDir(root)
   var col = openCollection[T](root, "w", c, "", false)
   col.add rows
   doAssert col.save().ok
   result = getFileSize(col.session.dataPath())
   col.close()
-  removeDir(root)
+  if not keep:
+    removeDir(root)
 
 proc benchLayoutCrossover() {.role: orchestrator, testKind: tkBenchmark.} =
   ## Isolates WHY a packed row can be smaller than a fixed one even with
@@ -422,23 +395,13 @@ proc benchPacked() {.role: orchestrator, testKind: tkBenchmark.} =
     sparse.add Wide(a: i, e: i * 2)
     i = i + 1
 
-  proc writeWith(root: string, c: GeistConfig, rows: seq[Wide]): int64 {.
-      role: dataWriter.} =
-    var col = openCollection[Wide](root, "w", c, "", false)
-    col.add rows
-    doAssert col.save().ok
-    result = getFileSize(col.session.dataPath())
-    col.close()
-
   var
-    dpRoot = benchRoot("pkdp")
-    dfRoot = benchRoot("pkdf")
     spRoot = benchRoot("pksp")
     sfRoot = benchRoot("pksf")
-    densePacked = writeWith(dpRoot, collapsedConfig(), dense)
-    denseFixed = writeWith(dfRoot, appConfig(), dense)
-    sparsePacked = writeWith(spRoot, collapsedConfig(), sparse)
-    sparseFixed = writeWith(sfRoot, appConfig(), sparse)
+    densePacked = fileSizeOf(benchRoot("pkdp"), collapsedConfig(), dense)
+    denseFixed = fileSizeOf(benchRoot("pkdf"), appConfig(), dense)
+    sparsePacked = fileSizeOf(spRoot, collapsedConfig(), sparse, keep = true)
+    sparseFixed = fileSizeOf(sfRoot, appConfig(), sparse, keep = true)
 
   echo &"--- file size, {ioRows} rows of an 8-column schema"
   echo &"  dense   packed {densePacked:>9} B   fixed {denseFixed:>9} B   " &
@@ -467,8 +430,6 @@ proc benchPacked() {.role: orchestrator, testKind: tkBenchmark.} =
 
   pc.close()
   fc.close()
-  removeDir(dpRoot)
-  removeDir(dfRoot)
   removeDir(spRoot)
   removeDir(sfRoot)
 

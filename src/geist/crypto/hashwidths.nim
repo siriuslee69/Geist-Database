@@ -36,25 +36,6 @@ type
     ## content, build a Merkle leaf, or link a journal row.
     hkBlake3, hkSha3, hkGimli
 
-proc hashName*(k: HashKind): string {.role: helper,
-    tag: "cryptoBoundary|formatting".} =
-  ## k: hash family rendered for config output and error messages.
-  case k
-  of hkBlake3: result = "blake3"
-  of hkSha3: result = "sha3"
-  of hkGimli: result = "gimli"
-
-proc parseHashKind*(s: string): Answer[HashKind] {.
-    role: parser,
-    tag: "config|cryptoBoundary|parsing".} =
-  ## s: algorithm name from a config file or command line.
-  case s
-  of "blake3", "b3": result = answer(hkBlake3)
-  of "sha3": result = answer(hkSha3)
-  of "gimli": result = answer(hkGimli)
-  else:
-    result = Answer[HashKind](ok: false, value: hkBlake3, err: "unknown hash '" & s & "'; expected blake3, sha3 or gimli")
-
 proc validDigestBytes*(n: int): bool {.role: sanitizer, inline,
     tag: "config|cryptoBoundary|read".} =
   ## n: candidate digest width. Only the two documented widths are legal;

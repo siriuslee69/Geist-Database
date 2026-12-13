@@ -201,16 +201,11 @@ proc rowObjectFollowing*(schema: Schema, data: seq[uint8], number: int,
     name = nameOf(schema, schema.slots[j].nameId)
     if follow != fsNever and wantsSidecar(follow, name, named) and
         isReferenced(schema, data, offsets, j):
+      # otter: door reread isReferenced asks where the value lies, sidecarValue fetches it
       value = sidecarValue(schema, data, offsets, j, store)
     else:
       value = slotValue(schema.slots[j].kind, texts[j])
     result.fields.add nq.NullField(name: name, value: value)
-
-proc rowObject*(schema: Schema, data: seq[uint8], number: int): nq.NullObject {.
-    role: helper.} =
-  ## schema/data/number: one untyped row as a Null object, with every sidecar
-  ## value left as its reference text (fsNever).
-  result = rowObjectFollowing(schema, data, number, SidecarStore(), fsNever, @[])
 
 proc typedValue*[V](x: V): nq.NullValue {.role: helper.} =
   ## x: one field of a typed row, as the value kind its type maps to.
@@ -316,6 +311,7 @@ proc openStore*(dir: string, follow: FollowSidecars = defaultFollow(),
   folderCheck = checkFolder(dir, forWrite = false)
   if not folderCheck.ok:
     return (false, nil, folderCheck.err)
+  # otter: door reread another file of the same folder; checkFolder read only the folder's own two
   paramsLoaded = loadParams(dir, storeBaseName)
   if not paramsLoaded.ok:
     return (false, nil, paramsLoaded.err)
@@ -383,20 +379,6 @@ proc searchStore*(dir: string, q: nq.NullQuery, capacity: int = 0,
   ## sidecar values are read as `follow` says (Def. 4); the default reads the
   ## values of the fields that q names.
   var opened = openStoreFor(dir, q, follow, cfg)
-  if not opened.ok:
-    return Answer[nq.NullResult](ok: false, value: nq.NullResult(), err: opened.err)
-  if capacity > 0:
-    result.value = nq.nullSearchStream(@[opened.src], q, capacity)
-  else:
-    result.value = nq.nullSearchAll(@[opened.src], q)
-  nq.close(opened.src)
-  result.ok = true
-
-proc searchSealed*[T: object](dir: string, password: string, q: nq.NullQuery,
-    cfg: GeistConfig = appConfig(), capacity: int = 0): Answer[nq.NullResult] {.
-        role: orchestrator, tag: "storageIo|read".} =
-  ## dir/password/q/cfg/capacity: search one sealed store as a T. See sealedSource.
-  var opened = sealedSource[T](dir, password, cfg)
   if not opened.ok:
     return Answer[nq.NullResult](ok: false, value: nq.NullResult(), err: opened.err)
   if capacity > 0:

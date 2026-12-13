@@ -60,6 +60,8 @@ type
     ok*: bool
     fresh*: bool
     policy*: FolderPolicy
+    entries*: Table[string, string]
+      ## the lines of the version file, as read by the check
     err*: string
 
   StoreParams* {.role: truthState, tag: "appApi|db|types".} = object
@@ -170,6 +172,7 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
   if not version.ok:
     result.err = folderVersionName & ": " & version.err
     return
+  result.entries = version.value
   if not version.value.hasKey("format"):
     result.err = folderVersionName & " names no format"
     return
@@ -436,6 +439,7 @@ proc putFolderEntry(dir, key, value: string): tuple[ok: bool, err: string] {.
   ## A new key is added at the end; an existing one is replaced in place.
   var
     check: FolderCheck = checkFolder(dir, forWrite = true)
+    # otter: door reread only joins the file names; the folder is judged once, by checkFolder
     files: tuple[version, permissions: string] = folderFilesOf(dir)
     pairs: seq[tuple[key, value: string]] = @[]
     replaced: bool = false
@@ -472,22 +476,12 @@ proc folderVersionOf*(dir, name: string): Answer[int] {.
   ## error: its files cannot be believed.
   var
     check: FolderCheck = checkFolder(dir, forWrite = false)
-    files: tuple[version, permissions: string] = folderFilesOf(dir)
-    got: Answer[Table[string, string]] =
-      Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
-  if check.fresh:
-    result.ok = true
-    return
   if not check.ok:
     result.err = check.err
     return
-  got = parseKeyFile(readFile(files.version))
-  if not got.ok:
-    result.err = got.err
-    return
-  if got.value.hasKey(versionPrefix & name):
+  if check.entries.hasKey(versionPrefix & name):
     try:
-      result.value = parseInt(got.value[versionPrefix & name])
+      result.value = parseInt(check.entries[versionPrefix & name])
     except ValueError:
       result.err = "the version of " & name & " is not a number"
       return
@@ -509,20 +503,9 @@ proc folderMetaOf*(dir, key: string): tuple[ok: bool, found: bool, value: string
   ## dir/key: the metadata value kept with the folder. `found` is false when there is none.
   var
     check: FolderCheck = checkFolder(dir, forWrite = false)
-    files: tuple[version, permissions: string] = folderFilesOf(dir)
-    got: Answer[Table[string, string]] =
-      Answer[Table[string, string]]Answer[Table[string, string]](ok: false, value: initTable[string, string](), err: "")
-  if check.fresh:
-    result.ok = true
-    return
   if not check.ok:
-    result.err = check.err
-    return
-  got = parseKeyFile(readFile(files.version))
-  if not got.ok:
-    result.err = got.err
-    return
-  if got.value.hasKey(metaPrefix & key):
-    result.found = true
-    result.value = got.value[metaPrefix & key]
+    return (false, false, "", check.err)
   result.ok = true
+  result.found = check.entries.hasKey(metaPrefix & key)
+  if result.found:
+    result.value = check.entries[metaPrefix & key]

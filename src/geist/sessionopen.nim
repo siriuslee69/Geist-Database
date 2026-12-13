@@ -115,7 +115,8 @@ type
     logEpoch*: uint64
     password*: string
     encrypted*: bool
-    dirty*: bool
+    dirty*: bool  ## otter:latest
+      ## something waits to be saved; who set it last does not matter
     readOnly*: bool
     ## writeLease: held for the whole life of a writable session. A session
     ## that could not take it is opened READ-ONLY rather than being allowed

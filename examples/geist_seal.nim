@@ -44,12 +44,12 @@ when isMainModule:
   var
     key: Secret = newSealKey()
     item: Login = sampleLogin()
-    sealed: SealedBlob = default(SealedBlob)
+    sealed: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
     opened: Answer[Login] =
       default(Answer[Login])
     wrong: Answer[Login] =
       default(Answer[Login])
-    byPassword: SealedBlob = default(SealedBlob)
+    byPassword: Answer[ByteSeq] = Answer[ByteSeq](ok: false, value: @[], err: "")
 
   ## ── 1. Seal with a key: the bytes are yours to put anywhere ──
   ##
@@ -58,22 +58,22 @@ when isMainModule:
   ## cannot be copied into bob's record and read there.
   sealed = sealObject(item, key, aad = "vault/alice")
   doAssert sealed.ok, sealed.err
-  echo "sealed ", sealed.data.len, " bytes (no field readable in them)"
+  echo "sealed ", sealed.value.len, " bytes (no field readable in them)"
 
   ## ── 2. Open it again ──
-  opened = openObject[Login](sealed.data, key, aad = "vault/alice")
+  opened = openObject[Login](sealed.value, key, aad = "vault/alice")
   doAssert opened.ok, opened.err
   echo "opened: ", opened.value.user, "@", opened.value.site,
     " uses=", opened.value.uses
 
   ## ── 3. The wrong context is refused, not decrypted into garbage ──
-  wrong = openObject[Login](sealed.data, key, aad = "vault/bob")
+  wrong = openObject[Login](sealed.value, key, aad = "vault/bob")
   echo "as vault/bob: ", (if wrong.ok: "OPENED (bug)" else: wrong.err)
 
   ## ── 4. One-off, by password ──
   byPassword = sealObjectWithPassword(item, "a long passphrase here")
   doAssert byPassword.ok, byPassword.err
-  opened = openObjectWithPassword[Login](byPassword.data,
+  opened = openObjectWithPassword[Login](byPassword.value,
     "a long passphrase here")
   doAssert opened.ok, opened.err
   echo "by password: ", opened.value.password.len, "-character password ",

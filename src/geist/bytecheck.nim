@@ -148,4 +148,5 @@ proc schemaFrom*(A: openArray[uint8], o: var int, where: string): Schema {.
     complaint: string = checkSchemaBytes(A, probe)
   if complaint.len > 0:
     raise newException(IOError, where & ": " & complaint)
+  # otter: door reread the check walked these very bytes and refused what decodeSchema cannot take
   result = decodeSchema(A, o)

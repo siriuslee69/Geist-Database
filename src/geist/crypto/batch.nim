@@ -117,16 +117,6 @@ proc ensureCapacity*(L: var Ledger, batchIndex: uint32) {.
   while L.entries.len < need:
     L.entries.add LedgerEntry()
 
-proc entryAt*(L: Ledger, batchIndex: uint32,
-    groupId: uint16): LedgerEntry {.role: parser,
-    tag: "appApi|batch|ledger|read".} =
-  ## L/batchIndex/groupId: direct arithmetic lookup, no search.
-  var
-    i: int = 0
-  i = L.entrySlot(batchIndex, groupId)
-  if i >= 0 and i < L.entries.len:
-    result = L.entries[i]
-
 proc buildAad*(databaseId: string, groupId: uint16, batchIndex: uint32,
     epoch: uint64, schemaVersion: uint16): ByteSeq {.role: truthBuilder,
     tag: "batch|cryptoBoundary".} =

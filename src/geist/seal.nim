@@ -44,7 +44,7 @@ proc objectBytes[T](x: T): ByteSeq {.role: truthBuilder,
   ## x: the object as compact JSON bytes -- what gets sealed.
   result = textBytes($toNode(x))
 
-proc objectFrom[T](opened: SealedBlob): Answer[T] {.
+proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
     role: parser, tag: "codecBoundary|cryptoBoundary".} =
   ## opened: the result of an open. Its bytes back into a T, starting from
   ## T's defaults, so a field the blob does not mention keeps its default.
@@ -56,7 +56,7 @@ proc objectFrom[T](opened: SealedBlob): Answer[T] {.
     report: DocReport = DocReport(ok: true)
   if not opened.ok:
     return refuse[T](opened.err)
-  parsed = parseDoc(bytesText(opened.data), dfJson)
+  parsed = parseDoc(bytesText(opened.value), dfJson)
   if not parsed.ok:
     return refuse[T]("the sealed bytes are not an object: " &
       parsed.err)
@@ -67,7 +67,7 @@ proc objectFrom[T](opened: SealedBlob): Answer[T] {.
       "fields do not fit: " & $report.mistyped)
   result.ok = true
 
-proc sealObject*[T](x: T, key: Secret, aad: string = ""): SealedBlob {.
+proc sealObject*[T](x: T, key: Secret, aad: string = ""): Answer[ByteSeq] {.
     role: encryptor, tag: "appApi|cryptoBoundary|write".} =
   ## x: the object to protect.
   ## key: from `newSealKey`, or `deriveKey` done once for many objects.
@@ -83,7 +83,7 @@ proc openObject*[T](blob: openArray[uint8], key: Secret,
   result = objectFrom[T](openWithKey(key, blob, textBytes(aad)))
 
 proc sealObjectWithPassword*[T](x: T, password: string,
-    aad: string = ""): SealedBlob {.role: encryptor,
+    aad: string = ""): Answer[ByteSeq] {.role: encryptor,
     tag: "appApi|cryptoBoundary|write".} =
   ## x/password/aad: one object sealed by a password.
   ##

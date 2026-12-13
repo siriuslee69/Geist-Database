@@ -304,11 +304,11 @@ proc sealedLiteral(name, text: string, form: BinaryForm,
   ## name/text: the column and the cell's plain text (Def. 3).
   ## form/key: how to write the sealed bytes, and what seals them.
   var
-    blob: SealedBlob = sealWithKey(key, textBytes(text),
+    blob: Answer[ByteSeq] = sealWithKey(key, textBytes(text),
       textBytes(sealContext & name))
   if not blob.ok:
     return refuse[string]("sealing '" & name & "': " & blob.err)
-  result = answer(binaryLiteral(blob.data, form))
+  result = answer(binaryLiteral(blob.value, form))
 
 proc rowLiterals(s: Schema, A: openArray[uint8], style: TableTextStyle,
     key: Secret, store: SidecarStore): Answer[seq[string]] {.

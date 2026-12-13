@@ -196,12 +196,6 @@ proc cappedColumn*(field: FieldName,
   result = ColumnPolicy(field: field, column: colCapped,
     width: max(width, minCappedWidth), onOverflow: opError)
 
-proc variableColumn*(field: FieldName): ColumnPolicy {.role: configurator,
-    tag: "appApi|config|db".} =
-  ## field: a length-prefixed column with no ceiling. The default for text
-  ## and bytes, so this is only needed to override a narrower policy.
-  result = ColumnPolicy(field: field, column: colVariable)
-
 proc baseConfig(name: string, c: CipherKind): GeistConfig {.role: configurator,
     tag: "appApi|config|db".} =
   ## name: preset label retained for diagnostics.
