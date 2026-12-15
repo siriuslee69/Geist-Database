@@ -1,5 +1,29 @@
 Commit Message: Rows say how new they are: an old copy never wins
 
+## 2026-12-15 Write controls, snapshots, and accounts on Mani
+
+```text
+  what                                   where                         check
+  -------------------------------------  ----------------------------  -----------------------
+  save after N rows / N bytes            config.nim, sessioncore.nim   test_write_controls
+  a second copy of every save (mirrors)  mirrorcopy.nim                test_write_controls
+  rules per store from default.toml      writerule.nim, settings.nim   test_write_controls
+    [runtime.write], [runtime.stores.x]    (configFor)
+  snapshots: keep, list, open, compare   snapshot.nim                  test_write_controls
+  accounts keep Mani password records    accounts.nim                  test_accounts (11)
+    (no login hash on disk), old rows
+    rewritten at open, more records
+    (keys, app codes, recovery codes)
+```
+
+Problem: the accounts store kept the login hash the device sends, so a stolen
+copy of the store logged in (pass-the-hash). Fix: Mani's password record keeps
+salt + BLAKE3(salt | hash); a test sends the stored bytes and is refused. Worked.
+
+Problem: `submodule add ../Mani-Authentication` resolved against GitHub, where
+Mani is not yet. Fix: added from the local path, url set to ../Mani-Authentication.git.
+Pins moved to the newest sibling commits; nimble test 564 OK before the accounts change.
+
 ## 2026-12-13 Which version of a row is newer
 
 Found by a Nebel test written for row D6 of its attack catalog. A row had no version, so the

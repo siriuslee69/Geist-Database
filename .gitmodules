@@ -36,3 +36,6 @@
 [submodule "submodules/Null-QueryAPIs"]
 	path = submodules/Null-QueryAPIs
 	url = https://github.com/siriuslee69/Null-QueryAPIs.git
+[submodule "submodules/Mani-Authentication"]
+	path = submodules/Mani-Authentication
+	url = ../Mani-Authentication.git

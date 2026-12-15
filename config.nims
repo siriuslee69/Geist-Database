@@ -30,7 +30,8 @@ import std/[os, strutils]
 
 const
   repoRoot: string = thisDir()
-  pinnedDeps: array[7, string] = ["Fylgia-Utils", "SIMD-Nexus", "Tyr-Crypto",
+  pinnedDeps: array[8, string] = ["Fylgia-Utils", "SIMD-Nexus", "Tyr-Crypto",
+    "Mani-Authentication",
     "Eir-CompressionAndECC", "nimsimd",
     "Otter-RepoEvaluation", "Null-QueryAPIs"]
 
