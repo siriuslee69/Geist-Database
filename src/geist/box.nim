@@ -213,6 +213,9 @@ proc putError(R: BoxRule, B: BoxFile, subject, key: string, n: int,
     return "you have as many items in this box as one writer may (" & $R.maxPerWriter & ")"
   if R.mode == bmOverwrite and not exists and expectVersion != 0'u64:
     return "no such item to replace; send version 0 for a new key"
+  if R.mode == bmOverwrite and exists and B.index[key].writer != subject and
+      subject != B.head.owner:
+    return "that name belongs to another writer"
   if R.mode == bmOverwrite and exists and B.index[key].version != expectVersion:
     return "stale version: the newest is " & $B.index[key].version
   result = ""

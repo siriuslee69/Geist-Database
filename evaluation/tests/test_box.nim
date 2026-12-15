@@ -36,7 +36,8 @@ proc rules(): seq[BoxRule] =
     rule("mail", baOwner, baAnyone, bmQueue),
     rule("keys", baWhitelist, baOwner, bmTakeOnce),
     rule("chat", baMembers, baMembers, bmAppend, boSpace),
-    rule("seen", baAnyone, baOwner, bmOverwrite)]
+    rule("seen", baAnyone, baOwner, bmOverwrite),
+    rule("board", baMembers, baMembers, bmOverwrite, boSpace)]
 
 proc fresh(name: string, limits = BoxLimits(), key: BoxKey = nil): BoxShelf =
   ## name: an empty shelf in a temporary folder.
@@ -87,6 +88,21 @@ suite "modes":
     check not S.putBoxItem("vault", "alice", "alice", "new", b("x"), 5, T).ok
     var f = S.fetchBoxItems("vault", "alice", "alice", 0, 10, T)
     check f.items.len == 1 and f.items[0].data == b("2")
+    S.closeShelf()
+
+  # {.testKind: tkRegression, covers: "putBoxItem|putError",
+  #   pins: "in an overwrite box one member could replace another member's item"}
+  test "overwrite: a member replaces only their own items; the owner may replace any":
+    var S = fresh("board")
+    check S.createBox("board", "b", "alice").ok
+    check S.setBoxPeople("board", "b", "alice", ["bob", "carol"], []).ok
+    check S.putBoxItem("board", "b", "bob", "bob-note", b("1"), 0, T).ok
+    check S.putBoxItem("board", "b", "bob", "bob-note", b("2"), 1, T).ok
+    var r = S.putBoxItem("board", "b", "carol", "bob-note", b("evil"), 2, T)
+    check not r.ok and r.err == "that name belongs to another writer"
+    check S.putBoxItem("board", "b", "alice", "bob-note", b("tidied"), 2, T).ok
+    var f = S.fetchBoxItems("board", "b", "carol", 0, 10, T)
+    check f.items.len == 1 and f.items[0].data == b("tidied")
     S.closeShelf()
 
   # {.testKind: tkUnit, covers: "getBoxItem".}

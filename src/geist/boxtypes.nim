@@ -16,7 +16,8 @@
 ##   anyone    every subject that is not empty
 ## Def. 3 (mode): what a write does.
 ##   append    a new item under a new key; a key is WRITE-ONCE
-##   overwrite one value per key; a write names the version it replaces
+##   overwrite one value per key; a write names the version it replaces. Only
+##             the item's own writer, or the box's owner, may replace it
 ##   queue     items wait until a reader acknowledges them, then they go
 ##   takeOnce  the owner fills it; a reader TAKES the oldest item, which is
 ##             gone in the same step, so no two readers get the same one
