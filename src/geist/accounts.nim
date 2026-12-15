@@ -313,24 +313,32 @@ proc checkAccountLogin*(A: Accounts, name: string, authHash: openArray[uint8]): 
     result = AccountLogin(ok: true, id: R.id, settings: R.settings,
       sealedMaster: R.sealedMaster)
 
+proc joinAccountKey*(A: Accounts, id, keyId: string, nowMs: uint64): bool {.
+    role: actor, tag: "accounts|appApi|storageIo|write".} =
+  ## A/id: an account whose login the CALLER has checked (a password here, account
+  ## keys or a code through Mani). keyId: this device, which joins it. False when
+  ## the key belongs to another account or the account is full. Already here: true.
+  var
+    n: string = A.nameOfId.getOrDefault(id)
+    R: AccountRow = AccountRow()
+  if n.len == 0 or keyId.len == 0 or A.byName[n].disabled:
+    return false
+  R = A.byName[n]
+  if keyId in R.keys:
+    return true
+  if A.nameOfKey.hasKey(keyId) or R.keys.len >= accountMaxDevices:
+    return false
+  R.keys.add(keyId)
+  result = A.saveRow(R, nowMs).ok
+
 proc addAccountKey*(A: Accounts, name: string, authHash: openArray[uint8],
     keyId: string, nowMs: uint64): AccountLogin {.role: actor,
     tag: "accounts|appApi|storageIo|write".} =
   ## A/name/authHash: a login. keyId: this device, which joins the account.
   ## Refused when the login fails, the key belongs to another account, or the
   ## account already has `accountMaxDevices`. A key that is already here is fine.
-  var
-    R: AccountRow = AccountRow()
   result = A.checkAccountLogin(name, authHash)
-  if not result.ok or keyId.len == 0:
-    return AccountLogin()
-  R = A.byName[name]
-  if keyId in R.keys:
-    return
-  if A.nameOfKey.hasKey(keyId) or R.keys.len >= accountMaxDevices:
-    return AccountLogin()
-  R.keys.add(keyId)
-  if not A.saveRow(R, nowMs).ok:
+  if not result.ok or not A.joinAccountKey(result.id, keyId, nowMs):
     return AccountLogin()
 
 proc removeAccountKey*(A: Accounts, id, keyId: string, nowMs: uint64): bool {.
