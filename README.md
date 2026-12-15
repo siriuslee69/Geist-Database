@@ -1498,7 +1498,7 @@ S.closeShelf()
   boxlive           values kept in memory only: who is here, where is my ship
   boxjudge          who filled this box like a program, who holds another state
   boxcopy           a log handed to another machine, record by record
-  accounts          names, device keys, a login check
+  accounts          names, records (password, app code, recovery, pass keys), machines
   grants, access    who may read or write which address
   sidecarstream     large values in pieces, not whole in memory
   folderscan        which files changed

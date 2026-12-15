@@ -1,35 +1,42 @@
 ## ---------------------------------------------------------------------
-## Accounts <- who somebody is: a name, public keys, a login check
+## Accounts <- who somebody is: a name, an id, and the ways to prove it
 ## ---------------------------------------------------------------------
 ##
-##   account   a name, a random id, the keys of its devices
+##   account   a name, a random id, and records (the ways in)
 ##   id        32 hex characters. Boxes list ids, not names, so a box means the
 ##             same on every machine and a name can change.
-##   key id    names one device's public key. Made by the caller.
+##   record    one way to prove the account (Mani's Credential):
+##
+##   kind       how many        what is kept                     what is sent
+##   ---------  --------------  -------------------------------  -----------------------
+##   password   at most one     salt + BLAKE3(salt | hash)       a hash of the password
+##   app code   at most one     the app's secret                 six digits
+##   recovery   at most one     hashes of one-time codes         one code
+##   pass keys  one per device  public keys                      signatures of a challenge
+##              or machine
+##
+## A person has a password record. A MACHINE account (a server, a sync agent) has
+## only pass keys: nobody can log in to it with a password.
+##
+## Nothing here knows about links or devices. Which link speaks for which account
+## is decided by a login on that link (Nebel's door), never by a key stored here.
 ##
 ## The password never comes here. The caller hands over a hash that only proves
-## knowledge of it, and bytes this module never looks into:
+## knowledge of it, and keeps it as a record that is not itself a login, so a copy
+## of this store cannot be sent back to log in. Also kept, never looked into:
 ##
-##   stored per account      what it is for
-##   ----------------------  -------------------------------------------------
-##   login                   a Mani password record: salt + BLAKE3(salt | hash).
-##                           The hash the device sends is NOT kept, so a copy of
-##                           this store cannot be sent back as a login.
-##   credentials             more Mani records: account keys (a challenge is
-##                           signed), app codes, recovery codes. At most one of
-##                           each kind; `putAccountCredential` replaces it.
-##   settings                how the device makes its keys from the password
-##   sealedMaster            the master key, sealed; opens only on a device
-##
-## Def. 3 (old rows): a row written before Mani holds the hash itself ("auth").
-##   It is read as a password record, and `openAccounts` writes it again in the
-##   new form. The old record stays in the log until the box is compacted.
+##   settings       how the device makes its keys from the password
+##   sealedMaster   the master key, sealed; opens only on a device
 ##
 ## Def. 1 (decoys): for a name that does not exist, `accountIdOf` still answers,
 ##   with an id made from a secret of this store and the name. The same name
 ##   always gets the same answer, so nobody can list accounts by asking.
 ## Def. 2 (login): a known and an unknown name take the same path and give the
 ##   same answer.
+## Def. 3 (old rows): a row of an older form (the hash itself as "auth", a separate
+##   "login", or a list of device keys) is read, and `openAccounts` writes it again
+##   in this form. The device keys are dropped: they gave access by themselves.
+##   An old record stays in the log until the box is compacted.
 ##
 ## Everything is one log (./boxlog): an account changes in one record, so a
 ## crash leaves the old state or the new one, never half.
@@ -53,7 +60,7 @@ from mani import Credential, CredentialKind, passwordCredential, checkPassword,
 export Credential, CredentialKind
 
 const
-  accountMaxDevices* = 8
+  accountMaxRecords* = 16
   accountNameMax* = 64
   accountsKind* = "accounts"
   accountsId* = "all"
@@ -66,11 +73,12 @@ type
     ## One account.
     id*: string
     name*: string
-    login*: Credential
-    credentials*: seq[Credential]
+    records*: seq[Credential]
+      ## the ways in; the password record, when there is one, first
     settings*: ByteSeq
     sealedMaster*: ByteSeq
-    keys*: seq[string]
+    machine*: bool
+      ## pass keys only, no password, no master key
     createdMs*: uint64
     disabled*: bool
 
@@ -83,13 +91,12 @@ type
     log*: BoxFile
     byName*: Table[string, AccountRow]
     nameOfId*: Table[string, string]
-    nameOfKey*: Table[string, string]
     decoySecret*: ByteSeq
     decoyLogin*: Credential
       ## checked for a name that does not exist, so it costs the same (Def. 2)
 
   AccountLogin* {.role: preparedData, tag: "accounts|types".} = object
-    ## What a successful login gives.
+    ## What a successful password check gives.
     ok*: bool
     id*: string
     settings*: ByteSeq
@@ -100,19 +107,43 @@ proc validAccountName*(s: string): bool {.role: sanitizer, tag: "accounts".} =
   result = s.len > 0 and s.len <= accountNameMax and s[0] != '.' and
     s.allCharsInSet({'a'..'z', '0'..'9', '-', '_', '.'})
 
-proc loginId(id: string): string {.role: helper, inline.} =
-  ## id: the account; its password record's own id.
+proc passwordId*(id: string): string {.role: helper, inline, tag: "accounts|appApi".} =
+  ## id: the account; the id of its password record.
   result = id & "/login"
+
+proc recordAt(R: AccountRow, kind: CredentialKind): int {.role: parser.} =
+  ## R/kind: where its first record of this kind is, -1 for none.
+  result = -1
+  for i, c in R.records:
+    if c.kind == kind and result < 0:
+      result = i
+
+proc recordIdAt(R: AccountRow, id: string): int {.role: parser.} =
+  ## R/id: where the record with this id is, -1 for none.
+  result = -1
+  for i, c in R.records:
+    if c.id == id and result < 0:
+      result = i
+
+proc setPassword(R: var AccountRow, authHash: openArray[uint8]) {.role: truthBuilder.} =
+  ## R/authHash: the password record replaced (or added first).
+  var
+    C: Credential = passwordCredential(passwordId(R.id), authHash)
+    i: int = R.recordAt(ckPassword)
+  if i >= 0:
+    R.records[i] = C
+  else:
+    R.records.insert(C, 0)
 
 proc rowJson(R: AccountRow): string {.role: dataWriter.} =
   ## R: as text, for the log.
   var
     C: seq[string] = @[]
-  for c in R.credentials:
+  for c in R.records:
     C.add(hexOf(encodeCredential(c)))
-  result = $(%*{"id": R.id, "name": R.name, "login": hexOf(encodeCredential(R.login)),
-    "creds": C, "settings": hexOf(R.settings), "master": hexOf(R.sealedMaster),
-    "keys": R.keys, "at": $R.createdMs, "off": R.disabled})
+  result = $(%*{"id": R.id, "name": R.name, "records": C,
+    "settings": hexOf(R.settings), "master": hexOf(R.sealedMaster),
+    "machine": R.machine, "at": $R.createdMs, "off": R.disabled})
 
 proc credentialOf(s: string): Credential {.role: sanitizer.} =
   ## s: one record as hex. Raises when damaged.
@@ -122,33 +153,33 @@ proc credentialOf(s: string): Credential {.role: sanitizer.} =
     raise newException(ValueError, got.err)
   result = got.value
 
+proc oldRow(n: JsonNode): bool {.role: parser, inline.} =
+  ## n: a row; true for a form of Def. 3.
+  result = n.hasKey("auth") or n.hasKey("login") or n.hasKey("keys") or
+    not n.hasKey("records")
+
 proc rowOf(s: string): tuple[row: AccountRow, old: bool] {.role: parser.} =
-  ## s: as `rowJson` wrote it. old: a row of Def. 3. Raises when malformed.
+  ## s: as `rowJson` (or an older form, Def. 3) wrote it. Raises when malformed.
   var
     n: JsonNode = parseJson(s)
     R: AccountRow = AccountRow(id: n["id"].getStr(), name: n["name"].getStr(),
       settings: unhexText(n["settings"].getStr()),
-      sealedMaster: unhexText(n["master"].getStr()),
+      sealedMaster: unhexText(n["master"].getStr()), machine: n{"machine"}.getBool(),
       createdMs: parseBiggestUInt(n["at"].getStr()), disabled: n["off"].getBool())
-  for k in n["keys"].items:
-    R.keys.add(k.getStr())
+  for c in n{"records"}.getElems():
+    R.records.add(credentialOf(c.getStr()))
   for c in n{"creds"}.getElems():
-    R.credentials.add(credentialOf(c.getStr()))
+    R.records.add(credentialOf(c.getStr()))
+  if n.hasKey("login"):
+    R.records.insert(credentialOf(n["login"].getStr()), 0)
   if n.hasKey("auth"):
-    R.login = passwordCredential(loginId(R.id), unhexText(n["auth"].getStr()))
-  else:
-    R.login = credentialOf(n["login"].getStr())
-  result = (R, n.hasKey("auth"))
+    R.setPassword(unhexText(n["auth"].getStr()))
+  result = (R, oldRow(n))
 
 proc remember(A: Accounts, R: AccountRow) {.role: truthBuilder.} =
   ## A/R: this row is the newest; every map follows it.
-  if A.byName.hasKey(R.name):
-    for old in A.byName[R.name].keys:
-      A.nameOfKey.del(old)
   A.byName[R.name] = R
   A.nameOfId[R.id] = R.name
-  for k in R.keys:
-    A.nameOfKey[k] = R.name
 
 proc loadDecoySecret(dir: string): ByteSeq {.role: dataFetcher.} =
   ## dir: the secret of Def. 1, made once.
@@ -169,7 +200,6 @@ proc replayRows(A: Accounts): seq[string] {.role: truthBuilder.} =
     one: tuple[row: AccountRow, old: bool] = (AccountRow(), false)
   A.byName = initTable[string, AccountRow]()
   A.nameOfId = initTable[string, string]()
-  A.nameOfKey = initTable[string, string]()
   for key, slot in A.log.index.pairs:
     got = readWholeItem(A.log, slot)
     if not got.ok:
@@ -263,99 +293,79 @@ proc accountIdOf*(A: Accounts, name: string): string {.role: parser,
     return A.byName[name].id
   result = A.decoyId(name)
 
-proc accountOfKey*(A: Accounts, keyId: string): string {.role: parser,
+proc accountNameOf*(A: Accounts, id: string): string {.role: parser,
     tag: "accounts|appApi".} =
-  ## A/keyId: the id of the account this device key belongs to, or "".
-  var
-    n: string = A.nameOfKey.getOrDefault(keyId)
-  if n.len > 0 and not A.byName[n].disabled:
-    result = A.byName[n].id
+  ## A/id: the name of this account, or "".
+  result = A.nameOfId.getOrDefault(id)
 
 proc accountSettings*(A: Accounts, name: string): tuple[found: bool, settings: ByteSeq] {.
     role: parser, tag: "accounts|appApi".} =
   ## A/name: how this account's device makes its keys. found = false: the caller
   ## must answer with made-up settings, and can make them from `decoySecret`.
-  if A.byName.hasKey(name):
+  if A.byName.hasKey(name) and not A.byName[name].machine:
     result = (true, A.byName[name].settings)
 
-proc createAccount*(A: Accounts, name: string, authHash, settings,
-    sealedMaster: openArray[uint8], keyId: string, nowMs: uint64): Answer[string] {.
-        role: actor, tag: "accounts|appApi|storageIo|write".} =
-  ## A/name: the new account. authHash/settings/sealedMaster: see the top.
-  ## keyId: its first device. nowMs: the clock.
-  var
-    R: AccountRow = AccountRow()
-    done: tuple[ok: bool, err: string] = (false, "")
+proc newRow(A: Accounts, name: string, nowMs: uint64): Answer[AccountRow] {.
+    role: sanitizer.} =
+  ## A/name/nowMs: a fresh row with a free, valid name.
   if not validAccountName(name):
-    return refuse[string]("a name is 1 to 64 of a-z, 0-9, - _ .")
-  if authHash.len != fullDigestBytes or keyId.len == 0:
-    return refuse[string]("an account needs a login hash and a device key")
+    return refuse[AccountRow]("a name is 1 to 64 of a-z, 0-9, - _ .")
   if A.byName.hasKey(name):
-    return refuse[string]("that name is taken")
-  if A.nameOfKey.hasKey(keyId):
-    return refuse[string]("this device key already belongs to an account")
-  R = AccountRow(id: hexOf(urandom(accountIdBytes)), name: name,
-    settings: @settings, sealedMaster: @sealedMaster, keys: @[keyId], createdMs: nowMs)
-  R.login = passwordCredential(loginId(R.id), authHash)
-  done = A.saveRow(R, nowMs)
+    return refuse[AccountRow]("that name is taken")
+  result = answer(AccountRow(id: hexOf(urandom(accountIdBytes)), name: name,
+    createdMs: nowMs))
+
+proc createAccount*(A: Accounts, name: string, authHash, settings,
+    sealedMaster: openArray[uint8], nowMs: uint64): Answer[string] {.
+        role: actor, tag: "accounts|appApi|storageIo|write".} =
+  ## A/name: a person's new account. authHash/settings/sealedMaster: see the top.
+  ## nowMs: the clock. Gives its id.
+  var
+    R: Answer[AccountRow] = A.newRow(name, nowMs)
+    done: tuple[ok: bool, err: string] = (false, "")
+  if authHash.len != fullDigestBytes:
+    return refuse[string]("an account needs a login hash")
+  if not R.ok:
+    return refuse[string](R.err)
+  R.value.setPassword(authHash)
+  R.value.settings = @settings
+  R.value.sealedMaster = @sealedMaster
+  done = A.saveRow(R.value, nowMs)
   if not done.ok:
     return refuse[string](done.err)
-  result = answer(R.id)
+  result = answer(R.value.id)
+
+proc createMachineAccount*(A: Accounts, name: string, keys: Credential,
+    nowMs: uint64): Answer[string] {.role: actor,
+    tag: "accounts|appApi|storageIo|write".} =
+  ## A/name: a machine's new account (a server, a sync agent). keys: its pass keys
+  ## (Mani's `keysCredential`), the only way in. Gives its id.
+  var
+    R: Answer[AccountRow] = A.newRow(name, nowMs)
+    done: tuple[ok: bool, err: string] = (false, "")
+  if keys.kind != ckKeys or keys.keys.len == 0:
+    return refuse[string]("a machine account needs pass keys")
+  if not R.ok:
+    return refuse[string](R.err)
+  R.value.machine = true
+  R.value.records = @[keys]
+  done = A.saveRow(R.value, nowMs)
+  if not done.ok:
+    return refuse[string](done.err)
+  result = answer(R.value.id)
 
 proc checkAccountLogin*(A: Accounts, name: string, authHash: openArray[uint8]): AccountLogin {.
     role: parser, tag: "accounts|appApi|cryptoBoundary".} =
-  ## A/name/authHash: Def. 2. ok = false for an unknown name, a wrong hash, or a
-  ## disabled account, and nothing tells them apart.
+  ## A/name/authHash: Def. 2. ok = false for an unknown name, a wrong hash, a
+  ## machine, or a disabled account, and nothing tells them apart.
   var
     known: bool = A.byName.hasKey(name)
-    R: AccountRow = if known: A.byName[name] else: AccountRow(login: A.decoyLogin)
-  if checkPassword(R.login, valueProof(authHash)) and known and not R.disabled:
+    R: AccountRow = if known: A.byName[name] else: AccountRow()
+    i: int = R.recordAt(ckPassword)
+    C: Credential = if i >= 0: R.records[i] else: A.decoyLogin
+  if checkPassword(C, valueProof(authHash)) and known and i >= 0 and not R.disabled:
     result = AccountLogin(ok: true, id: R.id, settings: R.settings,
       sealedMaster: R.sealedMaster)
-
-proc joinAccountKey*(A: Accounts, id, keyId: string, nowMs: uint64): bool {.
-    role: actor, tag: "accounts|appApi|storageIo|write".} =
-  ## A/id: an account whose login the CALLER has checked (a password here, account
-  ## keys or a code through Mani). keyId: this device, which joins it. False when
-  ## the key belongs to another account or the account is full. Already here: true.
-  var
-    n: string = A.nameOfId.getOrDefault(id)
-    R: AccountRow = AccountRow()
-  if n.len == 0 or keyId.len == 0 or A.byName[n].disabled:
-    return false
-  R = A.byName[n]
-  if keyId in R.keys:
-    return true
-  if A.nameOfKey.hasKey(keyId) or R.keys.len >= accountMaxDevices:
-    return false
-  R.keys.add(keyId)
-  result = A.saveRow(R, nowMs).ok
-
-proc addAccountKey*(A: Accounts, name: string, authHash: openArray[uint8],
-    keyId: string, nowMs: uint64): AccountLogin {.role: actor,
-    tag: "accounts|appApi|storageIo|write".} =
-  ## A/name/authHash: a login. keyId: this device, which joins the account.
-  ## Refused when the login fails, the key belongs to another account, or the
-  ## account already has `accountMaxDevices`. A key that is already here is fine.
-  result = A.checkAccountLogin(name, authHash)
-  if not result.ok or not A.joinAccountKey(result.id, keyId, nowMs):
-    return AccountLogin()
-
-proc removeAccountKey*(A: Accounts, id, keyId: string, nowMs: uint64): bool {.
-    role: actor, tag: "accounts|appApi|storageIo|write".} =
-  ## A/id/keyId: this device is no longer part of the account. False when it was
-  ## not, or when it is the last one (an account with no device is locked out).
-  var
-    n: string = A.nameOfId.getOrDefault(id)
-    R: AccountRow = AccountRow()
-  if n.len == 0:
-    return false
-  R = A.byName[n]
-  if keyId notin R.keys or R.keys.len <= 1:
-    return false
-  A.nameOfKey.del(keyId)
-  R.keys.delete(R.keys.find(keyId))
-  result = A.saveRow(R, nowMs).ok
 
 proc changeAccountPassword*(A: Accounts, id: string, authHash, settings,
     sealedMaster: openArray[uint8], nowMs: uint64): bool {.role: actor,
@@ -363,12 +373,12 @@ proc changeAccountPassword*(A: Accounts, id: string, authHash, settings,
   ## A/id: whose. authHash/settings/sealedMaster: all three replaced in one
   ## record, so a crash leaves the old password working or the new one.
   var
-    n: string = A.nameOfId.getOrDefault(id)
+    n: string = A.accountNameOf(id)
     R: AccountRow = AccountRow()
-  if n.len == 0 or authHash.len != fullDigestBytes:
+  if n.len == 0 or authHash.len != fullDigestBytes or A.byName[n].machine:
     return false
   R = A.byName[n]
-  R.login = passwordCredential(loginId(R.id), authHash)
+  R.setPassword(authHash)
   R.settings = @settings
   R.sealedMaster = @sealedMaster
   result = A.saveRow(R, nowMs).ok
@@ -382,42 +392,45 @@ proc accountCredentials*(A: Accounts, name: string): tuple[found: bool, id: stri
     known: bool = A.byName.hasKey(name) and not A.byName[name].disabled
   if not known:
     return (false, A.decoyId(name), @[A.decoyLogin])
-  result = (true, A.byName[name].id, @[A.byName[name].login] & A.byName[name].credentials)
+  result = (true, A.byName[name].id, A.byName[name].records)
 
 proc putAccountCredential*(A: Accounts, id: string, C: Credential,
     nowMs: uint64): bool {.role: actor, tag: "accounts|appApi|storageIo|write".} =
-  ## A/id: whose. C: a record of Mani (account keys, app codes, recovery codes),
-  ## replacing the one of its kind. Also how a used recovery code or app code is
-  ## written back (Mani's `auth` hands the changed record). The password record
-  ## changes only through `changeAccountPassword`, with its settings.
+  ## A/id: whose. C: a record of Mani. Pass keys replace the record with the same
+  ## id (one per device or machine); an app code or recovery codes replace the one
+  ## of their kind. Also how a used code is written back (Mani's `auth` hands the
+  ## changed record). The password changes only through `changeAccountPassword`.
+  ## False past `accountMaxRecords`.
   var
-    n: string = A.nameOfId.getOrDefault(id)
+    n: string = A.accountNameOf(id)
     R: AccountRow = AccountRow()
-    i: int = 0
+    i: int = -1
   if n.len == 0 or C.kind == ckPassword:
     return false
   R = A.byName[n]
-  while i < R.credentials.len and R.credentials[i].kind != C.kind:
-    i = i + 1
-  if i < R.credentials.len:
-    R.credentials[i] = C
+  i = if C.kind == ckKeys: R.recordIdAt(C.id) else: R.recordAt(C.kind)
+  if i >= 0:
+    R.records[i] = C
+  elif R.records.len < accountMaxRecords:
+    R.records.add(C)
   else:
-    R.credentials.add(C)
+    return false
   result = A.saveRow(R, nowMs).ok
 
-proc removeAccountCredential*(A: Accounts, id: string, kind: CredentialKind,
+proc removeAccountCredential*(A: Accounts, id, recordId: string,
     nowMs: uint64): bool {.role: actor, tag: "accounts|appApi|storageIo|write".} =
-  ## A/id/kind: this way of logging in is gone. False when there was none.
+  ## A/id/recordId: this way in is gone (a device's pass keys, the app code ...).
+  ## False when there was none, for the password record, and for the last record
+  ## of a machine (it would be locked out).
   var
-    n: string = A.nameOfId.getOrDefault(id)
+    n: string = A.accountNameOf(id)
     R: AccountRow = AccountRow()
-    i: int = 0
+    i: int = -1
   if n.len == 0:
     return false
   R = A.byName[n]
-  while i < R.credentials.len and R.credentials[i].kind != kind:
-    i = i + 1
-  if i >= R.credentials.len:
+  i = R.recordIdAt(recordId)
+  if i < 0 or R.records[i].kind == ckPassword or R.records.len <= 1:
     return false
-  R.credentials.delete(i)
+  R.records.delete(i)
   result = A.saveRow(R, nowMs).ok

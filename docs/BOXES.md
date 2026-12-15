@@ -158,10 +158,25 @@ says who is asking, and the rule decides.
 
 ## 7. Accounts and grants
 
-`accounts.nim`: a name, a random id, device keys, a login check. The password
-never comes here: only a hash that proves it, and bytes that are never opened.
-A wrong password and an unknown name give the same nothing, and an unknown name
-gets a decoy id (`accountIdOf`).
+`accounts.nim`: a name, a random id, and records: the ways in (Mani's Credential).
+
+```text
+  record      how many         kept                         sent at a login
+  ----------  ---------------  ---------------------------  -------------------------
+  password    at most one      salt + BLAKE3(salt | hash)   a hash of the password
+  app code    at most one      the app's secret             six digits
+  recovery    at most one      hashes of one-time codes     one code
+  pass keys   one per device   public keys                  signatures of a challenge
+              or machine
+```
+
+A person has a password record; a machine account (`createMachineAccount`) has pass
+keys only. The password never comes here: only a hash that proves it, kept as a
+record that is not itself a login. A wrong password and an unknown name give the
+same nothing, and an unknown name gets a decoy id (`accountIdOf`).
+
+Nothing here says which link speaks for which account. That is a login on the link
+(Nebel's door), never a key stored here: a key of a link opens no account by itself.
 
 `grants.nim`: subject + address prefix + rights, the longest prefix decides.
 
