@@ -173,3 +173,32 @@ copies = 2
 # preset's own policy.
 everySeconds = 0
 
+
+# ---------------------------------------------------------------------------
+# [runtime.write] <- when a store reaches the disk, and where else it goes.
+# [runtime.stores.<name>] <- the same keys for ONE store, by its name; only what
+# differs. A program picks them up with configFor("<name>") (src/geist/writerule.nim).
+#
+#   key                 meaning                                          off / keep
+#   ------------------  -----------------------------------------------  ----------
+#   mode                manual | onChange | interval | volatile          not named
+#   everySeconds        interval: at most this long unsaved              0
+#   everyRows           interval: also save once this many rows wait     0
+#   everyBytes          interval: also save once this many bytes wait    0
+#   mirrors             folders that get a second copy of every save     []
+#   mirrorRequired      a mirror that fails fails the save               false
+#   copies              older saves kept beside the newest (.b1 .. .bN); not named
+#                       0 = a new save replaces the old one
+#   backupEverySeconds  rotate the old saves at most this often          0
+#   backupEveryWrites   ... or after this many writes                    0
+#
+# Saves never write over the live file: a new file is written, checked, then
+# named current, then the old one goes (or moves to .b1 when copies > 0).
+# ---------------------------------------------------------------------------
+[runtime.write]
+
+# [runtime.stores.logins]          # example: small, rarely written, one copy on the big disk
+# mode = "interval"
+# everySeconds = 60
+# mirrors = ["/mnt/archive/geist"]
+# copies = 5

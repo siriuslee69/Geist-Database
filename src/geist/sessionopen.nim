@@ -136,6 +136,13 @@ type
     ## the first interval starts at open rather than at the epoch, which
     ## would make the very first write flush immediately.
     lastSaveAt*: Timestamp
+    ## pendingRows/pendingBytes: what was added since the last save; the
+    ## `writeEveryRows`/`writeEveryBytes` triggers read them.
+    pendingRows*: uint32
+    pendingBytes*: uint64
+    ## mirrorError: why the last copy to a mirror folder failed; empty when it
+    ## worked or there is no mirror.
+    mirrorError*: string
 
 proc dataPath*(s: Session): string {.role: helper,
     tag: "appApi|db|storageIo".} =

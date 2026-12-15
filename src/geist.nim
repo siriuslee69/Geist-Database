@@ -86,8 +86,11 @@ import ./geist/accounts
 import ./geist/grants
 import ./geist/sidecarstream
 import ./geist/folderscan
+import ./geist/snapshot
 
 export types, secret, config, backup, session
+## Snapshots: saves kept for good, listed, opened, compared (like commits).
+export snapshot
 export toml_read, settings
 export doc, keystore, layout
 ## The one crypto surface an application needs, so nothing outside Geist

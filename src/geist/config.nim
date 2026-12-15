@@ -123,6 +123,18 @@ type
     ## caller invokes `maybeFlush` itself.
     writeMode*: WriteMode
     writeIntervalSeconds*: uint32
+    ## writeEveryRows / writeEveryBytes: wmInterval also writes once this many
+    ## rows, or this many bytes of rows, wait unsaved -- whichever of time,
+    ## rows and bytes comes first. 0 switches that trigger off.
+    writeEveryRows*: uint32
+    writeEveryBytes*: uint64
+    ## mirrors: folders that get a copy of every save, as a second place on
+    ## another disk. Each store lands in <mirror>/<baseName>. The copy is
+    ## written beside the old one and switched in last, so a mirror is always
+    ## a store that opens. mirrorRequired: a mirror that cannot be written
+    ## fails the save; otherwise the save succeeds and `mirrorError` says why.
+    mirrors*: seq[string]
+    mirrorRequired*: bool
     ## ---- hashing ----
     ## Three call sites, selected independently because they need different
     ## properties. `contentHash` verifies (and in the own-file tier also

@@ -21,6 +21,7 @@ import ./keys
 import ./crypto/batch
 import ./crypto/column
 import ./transpose
+import ./mirrorcopy
 import ./sessionopen
 import ./sessionread
 import protocols/containers/answer
@@ -43,9 +44,10 @@ proc flushDue*(s: Session): bool {.role: parser,
   of wmOnChange:
     result = s.dirty
   of wmInterval:
-    result = s.dirty and
-      uint64(getTime().toUnix()) - s.lastSaveAt >=
-        uint64(s.config.writeIntervalSeconds)
+    result = s.dirty and (uint64(getTime().toUnix()) - s.lastSaveAt >=
+        uint64(s.config.writeIntervalSeconds) or
+      (s.config.writeEveryRows > 0'u32 and s.pendingRows >= s.config.writeEveryRows) or
+      (s.config.writeEveryBytes > 0'u64 and s.pendingBytes >= s.config.writeEveryBytes))
 
 proc maybeFlush*(S: var Session): tuple[ok: bool, err: string] {.
     role: orchestrator, tag: "appApi|db|storageIo|write".} =
@@ -86,6 +88,8 @@ proc appendPacked*(S: var Session, A: openArray[uint8], id: RowId,
   if id != 0'u64:
     S.live.noteAppend(S.entries, id, flags, result)
   S.dirty = true
+  S.pendingRows = S.pendingRows + 1'u32
+  S.pendingBytes = S.pendingBytes + uint64(A.len)
   S.backupState.noteWrite()
   S.noteChange(crEntry, result, kind, id)
 
@@ -485,7 +489,13 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
   if br.err.len > 0:
     return (false, br.err)
   S.dirty = false
+  S.pendingRows = 0'u32
+  S.pendingBytes = 0'u64
   S.lastSaveAt = uint64(getTime().toUnix())
+  written = copyToMirrors(S.config.mirrors, S.baseDir, S.baseName, S.artifactSet())
+  S.mirrorError = written.err
+  if not written.ok and S.config.mirrorRequired:
+    return (false, "saved here, but not to a mirror: " & written.err)
   # The column copy is written AFTER the generation is published, and its
   # failure does not fail the save: the rows are on disk either way, and a
   # save reported as failed would send a caller looking for lost data

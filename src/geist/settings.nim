@@ -30,7 +30,10 @@ import ./toml_read
 import ./layout
 import ./types
 import ./storage
+import ./writerule
 import protocols/containers/answer
+
+export writerule
 
 const
   userConfigName* = "userconfig.toml"
@@ -77,6 +80,10 @@ type
     ## its choice, the same rule rowIdentity needs a flag for.
     transpose*: string
     transposeEverySeconds*: uint32
+    ## write: [runtime.write], for every store. stores: [runtime.stores.<name>],
+    ## one store each (./writerule).
+    write*: WriteRule
+    stores*: seq[tuple[name: string, rule: WriteRule]]
     loadedFrom*: string
 
   UserConfig* {.role: configurator, tag: "cli|config|types".} = object
@@ -135,6 +142,7 @@ proc loadGeistDefaults*(path: string = libraryConfigName): Answer[GeistDefaults]
     storage: JsonNode = default(JsonNode)
     backup: JsonNode = default(JsonNode)
     complaint: string = ""
+    rule: Answer[WriteRule] = default(Answer[WriteRule])
   result.value = builtinDefaults()
   doc = runtimeOf(path)
   if not doc.ok:
@@ -184,6 +192,15 @@ proc loadGeistDefaults*(path: string = libraryConfigName): Answer[GeistDefaults]
     result.value.backupCopies)
   result.value.backupEverySeconds = backup.setting("everySeconds",
     result.value.backupEverySeconds)
+  rule = readWriteRule(doc.value.section("write"), "[runtime.write]")
+  if not rule.ok:
+    return Answer[GeistDefaults](ok: false, value: result.value, err: rule.err)
+  result.value.write = rule.value
+  for name, table in doc.value.section("stores").pairs:
+    rule = readWriteRule(table, "[runtime.stores." & name & "]")
+    if not rule.ok:
+      return Answer[GeistDefaults](ok: false, value: result.value, err: rule.err)
+    result.value.stores.add((name, rule.value))
   # A preset name that does not exist must fail HERE, not at the first
   # open: the file is where the mistake is. Same for a transpose mode --
   # a misspelling that silently left the copy switched off would look
@@ -286,7 +303,18 @@ proc defaultGeistConfig*(): GeistConfig {.role: configurator,
   ## The preset configs/default.toml names, with the settings it names applied. This
   ## is what a caller who has no opinion should open with.
   result = applyDefaults(geistConfigPreset(geistDefaults().preset),
-    geistDefaults())
+    geistDefaults()).applyWriteRule(geistDefaults().write)
+
+proc configFor*(name: string, c: GeistConfig = defaultGeistConfig()): GeistConfig {.
+    role: configurator, tag: "appApi|config".} =
+  ## name: a store name. c: where to start (a preset, or the default).
+  ## c with [runtime.stores.<name>] laid over it: how often, how much, where and
+  ## how many old saves THIS store gets (./writerule, Example 1 and 2).
+  result = c
+  for s in geistDefaults().stores:
+    if s.name == name:
+      result = result.applyWriteRule(s.rule)
+  result = normalizeGeistConfig(result)
 
 proc loadUserConfig*(path: string = userConfigName): Answer[UserConfig] {.
     role: configurator,

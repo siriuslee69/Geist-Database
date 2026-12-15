@@ -1506,6 +1506,74 @@ S.closeShelf()
 
 Every byte and every crash case: `docs/BOXES.md`.
 
+## 1.16 Saving: when, how much, where, and how many old saves 🍃
+
+A store keeps new rows in memory until it saves. Four questions decide how that
+happens; each has one key in `[runtime.write]` (every store) or
+`[runtime.stores.<name>]` (one store). A program gets the result with
+`configFor("<name>")`.
+
+```text
+  question                    keys                                  example
+  --------------------------  ------------------------------------  -------------------------
+  WHEN does it save?          mode, everySeconds                    interval, 60
+  after HOW MUCH?             everyRows, everyBytes                 4194304 (4 MiB)
+  WHERE else?                 mirrors, mirrorRequired               ["/mnt/archive/geist"]
+  how many OLD saves stay?    copies, backupEverySeconds,           5  (0 = replace)
+                              backupEveryWrites
+```
+
+```toml
+[runtime.stores.logins]        # small, rarely written: once a minute, a copy on the big disk
+mode = "interval"
+everySeconds = 60
+mirrors = ["/mnt/archive/geist"]
+copies = 5
+
+[runtime.stores.chatbuffer]    # written all the time: every 5 s or 4 MiB, nothing old kept
+mode = "interval"
+everySeconds = 5
+everyBytes = 4194304
+copies = 0
+```
+
+```nim
+var db = openSession[Login]("data/logins", "logins", configFor("logins"))
+```
+
+**A save never writes over the live file.**
+
+```text
+  1. write   notes.ge1st.g8        a new file, invisible to readers
+  2. check   read it back
+  3. switch  `current` says 8      the only step a reader notices
+  4. old     notes.ge1st.g7        removed, or rotated to .b1 when copies > 0
+  5. mirror  the same files into <mirror>/notes, `current` last
+```
+
+A crash in any step leaves the last whole save. A mirror folder that is not there
+(an unplugged drive) is never created; the save says why in `mirrorError`, and
+fails only with `mirrorRequired = true`.
+
+### Snapshots: saves kept for good
+
+```nim
+discard db.snapshot("before the import")            # number 1, parent 0
+var old = openSnapshot[Login]("data/logins", "logins", 1)
+var d = diffRows(old, db)                           # added / changed / removed row ids
+for s in snapshots("data/logins"): echo s.number, " ", s.message
+```
+
+```text
+  data/logins/snapshots/log.txt     number | parent | unix ms | BLAKE3 of the data | message
+  data/logins/snapshots/1/          the save's files, as hard links (no room used until
+                                    the store moves on), copies on drives without links
+```
+
+There is one line of snapshots and no branches: a version-control program built
+on Geist keeps its own branch names and points them at snapshot numbers. Each save
+still writes the whole store; writing only the change is in agents/TODO.md.
+
 ## For contributors
 
 ## Where the walls are

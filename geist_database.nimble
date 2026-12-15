@@ -156,7 +156,7 @@ task testApi, "Run the session and settings tests":
   runTestFiles(["test_session_api", "test_settings", "test_presets"])
 
 task testDurability, "Run the generation-swap, lease and restore tests":
-  runTestFiles(["test_durability_lease", "test_sidecar_sweep"])
+  runTestFiles(["test_durability_lease", "test_sidecar_sweep", "test_write_controls"])
 
 task testApiSurface, "Run the collection, seek, column storage and table file tests":
   runTestFiles(["test_collection_seek", "test_hash_agility",

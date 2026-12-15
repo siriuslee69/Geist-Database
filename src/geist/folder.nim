@@ -516,3 +516,12 @@ proc folderMetaOf*(dir, key: string): tuple[ok: bool, found: bool, value: string
   result.found = check.entries.hasKey(metaPrefix & key)
   if result.found:
     result.value = check.entries[metaPrefix & key]
+
+proc folderFilesOf*(dir, name: string): seq[string] {.role: parser,
+    tag: "storageIo|read".} =
+  ## dir/name: the small files a copy of store `name` needs to open elsewhere
+  ## (the folder's version and permissions, the store's parameters). Only
+  ## those that exist. Mirrors and snapshots copy them beside the data.
+  for p in [dir / folderVersionName, dir / folderPermissionsName, paramsPath(dir, name)]:
+    if fileExists(p):
+      result.add(p)
