@@ -23,3 +23,10 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: the store keeps hash(account salt, authHash); a test shows that the stored bytes, sent as a login, are refused; existing accounts are converted on load.
   needs: nobody
   plan: part of the login-factors work (password factor). Until then, a one-line fix: store and compare BLAKE3(id || authHash).
+
+- [ ] Two sign-in stores do one job: `users.nim` (the server sees the password, hashes it with Argon2id; Eris and Fjord bridges use it) and `accounts.nim` (the password never leaves the device; Nebel's door uses it).
+  why: two places to fix every login rule (lockout, second factor, the stored-hash finding above); an app picks one by chance.
+  start: grep -rl "openUsers\|geist/users" src ../Eris-Messenger/src ../Fjord-Mail-S/src
+  done when: one store holds every account and its login factors; Eris and Fjord sign in through it.
+  needs: nobody
+  plan: part of the login-factors work: accounts.nim becomes the one store, with factor records from Heimdall; "server sees the password" becomes one factor kind (for web forms and SMTP/IMAP logins), not a second store.
