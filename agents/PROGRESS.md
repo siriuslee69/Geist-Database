@@ -1,4 +1,11 @@
-Commit Message: Rows say how new they are: an old copy never wins
+Commit Message: settingsOf(path, table) replaces rubricOf and runtimeOf
+
+## 2026-12-23 One way to say that it did not work
+
+- Failures go up with `x.orReturn`; routines that do something hand back Outcome or Answer, never "".
+- `settingsOf(path)` reads [runtime], `settingsOf(path, "default")` reads [default]. `rubricOf` and
+  `runtimeOf` are gone.
+- Checked: 48 test files, 568 OK; examples, stress programs, clients and tools compile.
 
 ## 2026-12-15 Write controls, snapshots, and accounts on Mani
 
