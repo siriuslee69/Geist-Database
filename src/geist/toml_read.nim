@@ -3,7 +3,7 @@
 ## ---------------------------------------------------------------------
 ##
 ##   tomlOf(path)          a file, an empty table, or an error
-##   runtimeOf(path)       its [runtime] table, the build preset laid over
+##   settingsOf(path)      its [runtime] table, the build preset laid over
 ##   section(node, name)   one table, or an empty one
 ##   checkKeys(...)        refuse a key nothing acts on
 ##   setting(n, key, fb)   one value, typed by its fallback
@@ -137,48 +137,23 @@ proc overlayNames*(path: string): seq[string] {.role: parser,
     result.add parentDir(path) / extractFilename(A[i])
     i = i + 1
 
-proc rubricOf*(path: string, overlays: seq[string] = overlayNames(path)):
-    Answer[JsonNode] {.role: parser,
+proc settingsOf*(path: string, table: string = "runtime",
+    overlays: seq[string] = overlayNames(path)): Answer[JsonNode] {.role: parser,
     tag: "config|parsing|read".} =
-  ## path: a settings file -> its top-level `[default]` table: the settings a
-  ## program MAY change while it runs, from a command-line flag, a daemon
-  ## option or a call in its own code. Everything else is compile time.
-  ## overlays: as for `runtimeOf`; the build preset's file is laid over it.
-  var
-    doc: Answer[JsonNode] = tomlOf(path)
-    layer: Answer[JsonNode] = answer[JsonNode](nil)
-  if not doc.ok:
-    return Answer[JsonNode](ok: false, value: newJObject(), err: doc.err)
-  result = answer(doc.value.section("default"))
-  for f in overlays:
-    layer = tomlOf(f)
-    if not layer.ok:
-      return Answer[JsonNode](ok: false, value: newJObject(), err: layer.err)
-    result.value.layOver(layer.value.section("default"))
-
-proc runtimeOf*(path: string, overlays: seq[string] = overlayNames(path)):
-    Answer[JsonNode] {.role: parser,
-    tag: "config|parsing|read".} =
-  ## path: a settings file -> its `[runtime]` table.
-  ## overlays: files whose `[runtime]` is laid over it, in order. By default
-  ## the build preset's own file (see `overlayNames`).
+  ## path: a settings file. table: which of its top-level tables:
   ##
-  ##   [runtime.storage]      ->  node["storage"]
-  ##   [runtime.transport]    ->  node["transport"]
+  ##   "runtime"   start values, read once           [runtime.storage] -> node["storage"]
+  ##   "default"   what a program MAY change while it runs, from a command-line
+  ##               flag, a daemon option or a call in its own code
+  ##
+  ## overlays: files whose table of that name is laid over it, in order. By default
+  ## the build preset's own file (see `overlayNames`).
   ##
   ## Missing files are fine: "no settings" is a valid state. A file that
   ## is there and will not parse stops here, whichever layer it is.
-  var
-    doc: Answer[JsonNode] = tomlOf(path)
-    layer: Answer[JsonNode] = answer[JsonNode](nil)
-  if not doc.ok:
-    return Answer[JsonNode](ok: false, value: newJObject(), err: doc.err)
-  result = answer(doc.value.section("runtime"))
+  result = answer(tomlOf(path).orReturn.section(table))
   for f in overlays:
-    layer = tomlOf(f)
-    if not layer.ok:
-      return Answer[JsonNode](ok: false, value: newJObject(), err: layer.err)
-    result.value.layOver(layer.value.section("runtime"))
+    result.value.layOver(tomlOf(f).orReturn.section(table))
 
 proc checkKeys*(n: JsonNode, known: openArray[string],
     where: string): string {.role: sanitizer,

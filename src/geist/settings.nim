@@ -119,7 +119,7 @@ proc loadGeistDefaults*(path: string = libraryConfigName): Answer[GeistDefaults]
     tag: "config|parsing|read".} =
   ## path: `configs/default.toml`, relative to the working directory
   ## unless given. Only its `[runtime]` table is read, with the build
-  ## preset's file laid over it (see `runtimeOf`).
+  ## preset's file laid over it (see `settingsOf`).
   ##
   ##   [runtime.storage]
   ##   preset = "secure-app"
@@ -144,10 +144,10 @@ proc loadGeistDefaults*(path: string = libraryConfigName): Answer[GeistDefaults]
     complaint: string = ""
     rule: Answer[WriteRule] = default(Answer[WriteRule])
   result.value = builtinDefaults()
-  doc = runtimeOf(path)
+  doc = settingsOf(path)
   if not doc.ok:
     return Answer[GeistDefaults](ok: false, value: result.value, err: doc.err)
-  rubric = rubricOf(path)
+  rubric = settingsOf(path, "default")
   if not rubric.ok:
     return Answer[GeistDefaults](ok: false, value: result.value, err: rubric.err)
   complaint = checkKeys(rubric.value, ["sidecars", "sidecarThreshold", "follow", "unsafeRetrieval", "trustedKeys",

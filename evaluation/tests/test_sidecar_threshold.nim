@@ -170,7 +170,7 @@ suite "sidecars off":
     check cutRow.truncated == 1
     check fromRowBytes[Doc](cutRow.data, s).title == "x".repeat(46)
 
-  # {.testKind: tkUnit, covers: "initGeistDefaults|rubricOf".}
+  # {.testKind: tkUnit, covers: "initGeistDefaults|settingsOf".}
   test "the [default] table is the run-time rubric, and it names the three settings":
     var loaded = loadGeistDefaults()
     check loaded.ok

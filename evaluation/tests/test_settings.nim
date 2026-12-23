@@ -135,7 +135,7 @@ copies = 3
     check not applyDefaults(appConfig(), got.value).rowIdentity
 
 suite "build presets at run time":
-  # {.testKind: tkUnit, covers: "runtimeOf".}
+  # {.testKind: tkUnit, covers: "settingsOf".}
   test "a preset file replaces only the keys it names":
     var
       dir = scratch("geist_t_layer1")
@@ -146,7 +146,7 @@ suite "build presets at run time":
       "copies = 2\n")
     writeFile(over, "[nim]\nopt = \"size\"\n\n[runtime.storage]\n" &
       "preset = \"iot\"\n")
-    var got = runtimeOf(base, @[over])
+    var got = settingsOf(base, overlays = @[over])
     check got.ok
     check got.value["storage"]["preset"].getStr() == "iot"
     check got.value["storage"]["sidecarThreshold"].getInt() == 1024
@@ -155,7 +155,7 @@ suite "build presets at run time":
     check not got.value.hasKey("project")
     check not got.value.hasKey("nim")
 
-  # {.testKind: tkEdgeCase, covers: "runtimeOf".}
+  # {.testKind: tkEdgeCase, covers: "settingsOf".}
   test "a preset file that will not parse stops the load":
     var
       dir = scratch("geist_t_layer2")
@@ -163,7 +163,7 @@ suite "build presets at run time":
       over = dir / "broken.toml"
     writeFile(base, "[runtime.storage]\npreset = \"app\"\n")
     writeFile(over, "[runtime.storage\npreset = \n")
-    var got = runtimeOf(base, @[over])
+    var got = settingsOf(base, overlays = @[over])
     check not got.ok
     check got.err.contains("broken.toml")
 
@@ -171,7 +171,7 @@ suite "build presets at run time":
   test "only the library default file is ever overlaid":
     check overlayNames("somewhere/else.toml").len == 0
 
-  # {.testKind: tkSmoke, covers: "loadGeistDefaults, runtimeOf".}
+  # {.testKind: tkSmoke, covers: "loadGeistDefaults, settingsOf".}
   test "every shipped configs/*.toml loads without a complaint":
     var
       dir = currentSourcePath().parentDir() / ".." / ".." / "configs"
@@ -179,7 +179,7 @@ suite "build presets at run time":
     for f in walkFiles(dir / "*.toml"):
       var
         storage = loadGeistDefaults(dir / "default.toml")
-        layered = runtimeOf(dir / "default.toml", @[f])
+        layered = settingsOf(dir / "default.toml", overlays = @[f])
       check storage.ok
       check storage.value.loadedFrom.len > 0
       check layered.ok
