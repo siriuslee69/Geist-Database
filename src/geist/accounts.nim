@@ -224,23 +224,24 @@ proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): Outcome {.
   except CatchableError as e:
     result = failed(e.msg)
 
-proc loadRows(A: Accounts): tuple[err: string, old: seq[string]] {.role: truthBuilder.} =
-  ## A: every map rebuilt from the log. old: the names of Def. 3 rows.
+proc loadRows(A: Accounts): Answer[seq[string]] {.role: truthBuilder.} =
+  ## A: every map rebuilt from the log. Gives the names of Def. 3 rows.
   var
     got: tuple[found: bool, box: BoxFile] = A.shelf.boxOf(accountsKind, accountsId)
   if not got.found:
-    return ("the account store is missing or damaged", @[])
+    return failed("the account store is missing or damaged")
   A.log = got.box
   try:
-    result.old = A.replayRows()
+    result = answer(A.replayRows())
   except CatchableError as e:
-    result.err = e.msg
+    result = failed(e.msg)
 
-proc reloadAccounts*(A: Accounts): string {.role: truthBuilder,
+proc reloadAccounts*(A: Accounts): Outcome {.role: truthBuilder,
     tag: "accounts|appApi|storageIo|read".} =
-  ## A: every map rebuilt from the log (after a copy arrived). "" or what is wrong.
+  ## A: every map rebuilt from the log (after a copy arrived).
   ## Old rows (Def. 3) are only read here: a copy is rewritten by its owner.
-  result = A.loadRows().err
+  result = succeeded()
+  discard A.loadRows().orReturn
 
 proc openAccounts*(dir: string, atRest: BoxKey = nil): Answer[Accounts] {.
     role: orchestrator,
@@ -249,21 +250,17 @@ proc openAccounts*(dir: string, atRest: BoxKey = nil): Answer[Accounts] {.
   var
     got: BoxShelf = default(BoxShelf)
     A: Accounts = nil
-    why: string = ""
-    loaded: tuple[err: string, old: seq[string]] = ("", @[])
+    old: seq[string] = @[]
   try:
     got = openShelf(dir, [accountsRule()], atRest = atRest).orReturn
     A = Accounts(shelf: got, decoySecret: loadDecoySecret(dir))
     A.decoyLogin = passwordCredential("decoy", A.decoySecret)
     if not got.boxOf(accountsKind, accountsId).found:
       discard got.createBox(accountsKind, accountsId, "system")
-    loaded = A.loadRows()
-    if loaded.err.len > 0:
-      return failed(loaded.err)
-    for name in loaded.old:
-      why = A.saveRow(A.byName[name], uint64(epochTime() * 1000)).err
-      if why.len > 0:
-        return failed("cannot rewrite an old account row: " & why)
+    old = A.loadRows().orReturn
+    for name in old:
+      A.saveRow(A.byName[name], uint64(epochTime() * 1000)).orReturn(
+        "cannot rewrite an old account row: ")
     result = answer(A)
   except CatchableError as e:
     result = failed(e.msg)

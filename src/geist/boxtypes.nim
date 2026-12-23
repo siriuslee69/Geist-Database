@@ -284,21 +284,22 @@ proc parseBoxMode(s: string): tuple[ok: bool, v: BoxMode] {.role: parser.} =
   of "live": result = (true, bmLive)
   else: result = (false, bmAppend)
 
-proc boxRuleWords(n: JsonNode, R: var BoxRule): string {.role: parser.} =
-  ## n/R: the four words of one kind written into R; "" or what is wrong.
+proc boxRuleWords(n: JsonNode, R: var BoxRule): Outcome {.role: parser.} =
+  ## n/R: the four words of one kind written into R.
   var
     o: tuple[ok: bool, v: BoxOwner] = parseBoxOwner(n.setting("owner", "account"))
     r: tuple[ok: bool, v: BoxAccess] = parseBoxAccess(n.setting("read", "owner"))
     w: tuple[ok: bool, v: BoxAccess] = parseBoxAccess(n.setting("write", "owner"))
     m: tuple[ok: bool, v: BoxMode] = parseBoxMode(n.setting("mode", "append"))
-  if not o.ok: return "owner must be account or space"
-  if not r.ok or not w.ok: return "read and write must be owner, members, whitelist or anyone"
-  if not m.ok: return "mode must be append, overwrite, queue, takeOnce or live"
+  if not o.ok: return failed("owner must be account or space")
+  if not r.ok or not w.ok:
+    return failed("read and write must be owner, members, whitelist or anyone")
+  if not m.ok: return failed("mode must be append, overwrite, queue, takeOnce or live")
   R.owner = o.v
   R.read = r.v
   R.write = w.v
   R.mode = m.v
-  result = ""
+  result = succeeded()
 
 proc boxRuleError*(R: BoxRule): string {.role: sanitizer, tag: "boxes|config".} =
   ## R: "" when the rule can be served; otherwise what does not fit.
@@ -325,7 +326,7 @@ proc parseBoxRule*(name: string, n: JsonNode,
   result.value = defaultBoxRule(name)
   if complaint.len > 0:
     return Answer[BoxRule](ok: false, value: result.value, err: complaint)
-  complaint = boxRuleWords(n, result.value)
+  complaint = boxRuleWords(n, result.value).err
   result.value.blind = n.setting("blind", true)
   result.value.signed = n.setting("signed", false)
   result.value.keepMs = uint64(max(0, n.setting("keepDays", 0))) * 86_400_000'u64 +

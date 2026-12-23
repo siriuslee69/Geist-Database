@@ -269,9 +269,8 @@ proc makeBoxFile*(dir, name: string, atRest: BoxKey): BoxFile {.
     chain: boxZeroHead, index: initTable[string, BoxSlot](),
     keyOf: initTable[uint64, string](), live: initTable[string, BoxItem]())
 
-proc replayFrames(B: BoxFile, f: File): string {.role: truthBuilder.} =
-  ## B/f: every record taken into memory; "" or what is damaged. An incomplete
-  ## last record is cut off (the file is shortened by `openBoxFile`).
+proc replayFrames(B: BoxFile, f: File): Outcome {.role: truthBuilder.} =
+  ## B/f: every record taken into memory, or what is damaged. An incomplete last record is cut off (the file is shortened by `openBoxFile`).
   var
     at: int64 = boxFileHeader
     total: int64 = getFileSize(f)
@@ -282,10 +281,11 @@ proc replayFrames(B: BoxFile, f: File): string {.role: truthBuilder.} =
     if r.torn:
       break
     if not r.ok:
-      return "the record at byte " & $at & " of " & B.logPath() & " is damaged"
+      return failed("the record at byte " & $at & " of " & B.logPath() & " is damaged")
     applyFrame(B, r.kind, openBody(B, r.body), at, r.frameBytes)
     at = at + r.frameBytes
   B.size = at
+  result = succeeded()
 
 proc readLogId(f: File): uint64 {.role: parser.} =
   ## f: the file header. Raises when it is not a box log.
@@ -312,16 +312,16 @@ proc openBoxFile*(B: BoxFile): Outcome {.role: orchestrator,
   ## B: reads the log back into memory, cutting an incomplete tail.
   var
     f: File = nil
-    damage: string = ""
+    whole: Outcome = (false, "")
   try:
     if not open(f, B.logPath(), fmRead):
       return failed("cannot read " & B.logPath())
     B.logId = readLogId(f)
-    damage = replayFrames(B, f)
+    whole = replayFrames(B, f)
     f.close()
     f = nil
-    if damage.len > 0:
-      return failed(damage)
+    if not whole.ok:
+      return whole
     cutTornTail(B)
     openHandles(B)
     result = succeeded()
