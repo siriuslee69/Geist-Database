@@ -241,13 +241,13 @@ proc acquireLease*(dir: string): Answer[Lease] {.
   ## handle by opening read-only instead.
   var
     existing: tuple[ok: bool, info: LeaseInfo] = (false, default(LeaseInfo))
-    written: tuple[ok: bool, err: string] = (false, "")
+    written: Outcome = (false, "")
     root: string = ""
   if not dirExists(dir):
     createDir(dir)
   root = absolutePath(dir)
   if not claimLocally(root, leasePath(dir), getCurrentProcessId()):
-    return refuse[Lease]("database is already open for writing by this process (pid " &
+    return failed("database is already open for writing by this process (pid " &
       $getCurrentProcessId() & ", another Session on the same store root)")
   existing = readLease(dir)
   # A lock file naming our own pid that the registry does not know is a dead
@@ -255,7 +255,7 @@ proc acquireLease*(dir: string): Answer[Lease] {.
   if existing.ok and existing.info.pid != getCurrentProcessId() and
       not breakable(existing.info):
     releaseLocally(root)
-    return refuse[Lease]("database is already open for writing: " &
+    return failed("database is already open for writing: " &
       describeLease(existing.info))
   result.value.root = root
   result.value.path = leasePath(dir)
@@ -266,7 +266,7 @@ proc acquireLease*(dir: string): Answer[Lease] {.
     encodeLease(result.value.info))
   if not written.ok:
     releaseLocally(root)
-    return refuse[Lease](written.err)
+    return failed(written.err)
   result.value.held = true
   result.ok = true
 

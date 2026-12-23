@@ -122,7 +122,7 @@ proc refsInSlot(s: Session, slot: int, src: openArray[string]): Answer[seq[strin
     result = answer(other.sidecarRefs())
     other.close()
   except CatchableError as exc:
-    result = refuse[seq[string]]("cannot read backup slot " & $slot & ": " & exc.msg)
+    result = failed("cannot read backup slot " & $slot & ": " & exc.msg)
   removeDir(scratch)
 
 proc backupSidecarRefs(s: Session): Answer[seq[string]] {.
@@ -138,17 +138,15 @@ proc backupSidecarRefs(s: Session): Answer[seq[string]] {.
     slot: int = 1
     live: seq[string] = @[]
     src: seq[string] = @[]
-    one: Answer[seq[string]] = default(Answer[seq[string]])
+    one: seq[string] = @[]
   live = s.backupStems()
   while slot <= int(high(uint8)):
     src = restorePaths(live, slot)
     if not allExist(src):
       # Slots are filled in order, so the first gap is the end of them.
       break
-    one = s.refsInSlot(slot, src)
-    if not one.ok:
-      return refuse[seq[string]](one.err)
-    result.value.add one.value
+    one = s.refsInSlot(slot, src).orReturn
+    result.value.add one
     slot = slot + 1
   result.ok = true
 

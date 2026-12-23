@@ -373,8 +373,7 @@ proc stepColumn(s: Schema, A: openArray[uint8], i, o: int): tuple[o: int,
       " B row")
   result = (at, "")
 
-proc validateRow*(s: Schema, A: openArray[uint8]): tuple[ok: bool,
-    err: string] {.role: sanitizer,
+proc validateRow*(s: Schema, A: openArray[uint8]): Outcome {.role: sanitizer,
     tag: "codecBoundary|db|read".} =
   ## s/A: schema and a row from somewhere UNTRUSTED -- a command line, a
   ## file, a peer.
@@ -391,18 +390,18 @@ proc validateRow*(s: Schema, A: openArray[uint8]): tuple[ok: bool,
     i: int = 0
     step: tuple[o: int, err: string] = (0, "")
   if A.len < o:
-    return (false, "row is " & $A.len & " B, shorter than the " & $o &
+    return failed("row is " & $A.len & " B, shorter than the " & $o &
       " B of bitmaps this schema declares")
   while i < s.slots.len:
     step = (if s.isOmitted(A, i): (o, "") else: s.stepColumn(A, i, o))
     if step.err.len > 0:
-      return (false, step.err)
+      return failed(step.err)
     o = step.o
     i = i + 1
   if o != A.len:
-    return (false, "row has " & $(A.len - o) &
+    return failed("row has " & $(A.len - o) &
       " trailing bytes that no column accounts for")
-  result = (true, "")
+  result = succeeded()
 
 proc rawAt*(s: Schema, A: openArray[uint8], offsets: seq[int],
     slot: int): ByteSeq {.role: parser,
@@ -440,16 +439,10 @@ proc resolve*(s: Schema, A: openArray[uint8], offsets: seq[int], slot: int,
   ## s/A/offsets/slot/store: the column's VALUE, following the sidecar
   ## when the capped bit is set. Raises when a payload is missing or fails
   ## verification, because returning short data would corrupt the caller.
-  var
-    fetched: Answer[ByteSeq] =
-      default(Answer[ByteSeq])
   result = s.rawAt(A, offsets, slot)
   if not s.isExternal(A, offsets, slot):
     return
-  fetched = store.getSidecar(decodeRef(result))
-  if not fetched.ok:
-    raise newException(IOError, fetched.err)
-  result = fetched.value
+  result = store.getSidecar(decodeRef(result)).orRaise(IOError)
 
 proc u64At*(s: Schema, A: openArray[uint8], offsets: seq[int],
     slot: int): uint64 {.role: parser,

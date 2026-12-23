@@ -432,7 +432,7 @@ proc openUnder(key: Secret, salt, tag, sealed: openArray[uint8],
   var
     stream: StreamKeys = default(StreamKeys)
   if not verifyTag(mkCombined, key, sealed, @salt & @aad, tag):
-    return refuse[ByteSeq](refusal)
+    return failed(refusal)
   stream = deriveStreamKeys(key, salt)
   result = answer(applyKeystream(ckCascade, stream, 0'u64, sealed))
 
@@ -456,7 +456,7 @@ proc sealWithPassword*(password: string, plain: openArray[uint8],
     bad: string = checkPassword(password)
     salt: ByteSeq = @[]
   if bad.len > 0:
-    return refuse[ByteSeq](bad)
+    return failed(bad)
   salt = randomSalt()
   result = sealUnder(deriveKey(password, salt, p), salt, plain, aad,
     sealMagic)
@@ -470,7 +470,7 @@ proc openWithPassword*(password: string, blob: openArray[uint8],
     parts: tuple[ok: bool, salt: ByteSeq, tag: ByteSeq, sealed: ByteSeq,
       err: string] = splitBlob(sealMagic, blob)
   if not parts.ok:
-    return refuse[ByteSeq](parts.err)
+    return failed(parts.err)
   result = openUnder(deriveKey(password, parts.salt, p), parts.salt,
     parts.tag, parts.sealed, aad,
     "wrong password, or the sealed data has been altered")
@@ -495,7 +495,7 @@ proc sealWithKey*(key: Secret, plain: openArray[uint8],
   ## happened once, when the key was made. A fresh 24-byte nonce per blob
   ## keeps every keystream different.
   if key.len < 16:
-    return refuse[ByteSeq]("a sealing key must be at least 16 bytes")
+    return failed("a sealing key must be at least 16 bytes")
   result = sealUnder(key, randomSalt(sealNonceBytes), plain, aad,
     keySealMagic)
 
@@ -507,6 +507,6 @@ proc openWithKey*(key: Secret, blob: openArray[uint8],
     parts: tuple[ok: bool, salt: ByteSeq, tag: ByteSeq, sealed: ByteSeq,
       err: string] = splitBlob(keySealMagic, blob)
   if not parts.ok:
-    return refuse[ByteSeq](parts.err)
+    return failed(parts.err)
   result = openUnder(key, parts.salt, parts.tag, parts.sealed, aad,
     "wrong key, or the sealed data has been altered")

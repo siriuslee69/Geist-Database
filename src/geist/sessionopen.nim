@@ -198,7 +198,7 @@ proc noteChange*(S: var Session, role: ClusterRole, rowIndex: uint32,
     at: uint64(getTime().toUnix()))
 
 proc verifyGeneration*(baseDir, baseName: string, n: uint64,
-    encrypted: bool): tuple[ok: bool, err: string] {.role: parser,
+    encrypted: bool): Outcome {.role: parser,
     tag: "db|keyLifecycle|read|storageIo".} =
   ## baseDir/baseName/n: the generation being checked, before or after it is
   ##   published.
@@ -211,24 +211,18 @@ proc verifyGeneration*(baseDir, baseName: string, n: uint64,
   ## the one mistake the manifest cannot undo.
   var
     g: Generation = default(Generation)
-    idx: Answer[GeistFile] =
-      default(Answer[GeistFile])
-    led: Answer[seq[Ledger]] = default(Answer[seq[Ledger]])
+    idx: GeistFile = default(GeistFile)
   g = generationPaths(baseDir, baseName, n)
-  idx = readIndex(g.dataPath)
-  if not idx.ok:
-    return (false, "generation " & $n & " is unreadable: " & idx.err)
-  if idx.value.header.generation != n:
-    return (false, "generation " & $n & " carries header generation " &
-      $idx.value.header.generation)
+  idx = readIndex(g.dataPath).orReturn("generation " & $n & " is unreadable: ")
+  if idx.header.generation != n:
+    return failed("generation " & $n & " carries header generation " &
+      $idx.header.generation)
   if not encrypted:
-    return (true, "")
+    return succeeded()
   if not fileExists(g.keyPath):
-    return (false, "generation " & $n & " has no key file")
-  led = readLedgerFile(g.ledgerPath)
-  if not led.ok:
-    return (false, "generation " & $n & " ledger: " & led.err)
-  result = (true, "")
+    return failed("generation " & $n & " has no key file")
+  discard readLedgerFile(g.ledgerPath).orReturn("generation " & $n & " ledger: ")
+  result = succeeded()
 
 ## ------------------------- the id watermark -------------------------
 ##
@@ -396,7 +390,7 @@ proc resolveGeneration*(baseDir, baseName: string,
   var
     live: uint64 = 0'u64
     n: uint64 = 0'u64
-    v: tuple[ok: bool, err: string] = (false, "")
+    v: Outcome = (false, "")
   live = liveGeneration(baseDir)
   n = live
   result = (live, false)
@@ -435,15 +429,10 @@ proc loadKeys(S: var Session, password: string) {.role: decryptor,
   ## row already written, so it raises instead. No key file yet is a new
   ## store, and gets a fresh set.
   var
-    loadedKeys: Answer[KeySet] =
-      default(Answer[KeySet])
     loadedLedger: Answer[seq[Ledger]] =
       readLedgerFile(S.ledgerPath())
   if fileExists(S.keyPath()):
-    loadedKeys = readKeyFile(S.keyPath(), password)
-    if not loadedKeys.ok:
-      raise newException(IOError, loadedKeys.err)
-    S.keySet = loadedKeys.value
+    S.keySet = readKeyFile(S.keyPath(), password).orRaise(IOError)
   else:
     S.keySet = newKeySet()
     discard S.keySet.allocKeyRef("initial")
@@ -498,25 +487,22 @@ proc loadClusters(S: var Session) {.role: orchestrator,
   ## S: meta, journal and entries from the live file, opened. A store with
   ## no file yet keeps the empty clusters `loadStore` made.
   var
-    index: Answer[GeistFile] =
-      default(Answer[GeistFile])
+    index: GeistFile = default(GeistFile)
     got: tuple[found: bool, c: ClusterBuild] = (false, default(ClusterBuild))
   if not fileExists(S.dataPath()):
     return
-  index = readIndex(S.dataPath())
-  if not index.ok:
-    raise newException(IOError, index.err)
-  got = S.readRole(index.value, crMeta)
+  index = readIndex(S.dataPath()).orRaise(IOError)
+  got = S.readRole(index, crMeta)
   S.requirePresent(got.found, S.metaLedger, "meta")
   if got.found:
     S.meta = got.c
     S.openRecords(S.meta, S.metaLedger)
-  got = S.readRole(index.value, crJournal)
+  got = S.readRole(index, crJournal)
   S.requirePresent(got.found, S.journalLedger, "journal")
   if got.found:
     S.journal = got.c
     S.openRecords(S.journal, S.journalLedger)
-  got = S.readRole(index.value, crEntry)
+  got = S.readRole(index, crEntry)
   S.requirePresent(got.found, S.ledger, "entries")
   if got.found:
     S.entries = got.c
@@ -536,8 +522,6 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
     resolved: tuple[n: uint64, repaired: bool] = (0'u64, false)
     schema: Schema = default(Schema)
     recordSchema: Schema = default(Schema)
-    applied: Answer[Schema] =
-      default(Answer[Schema])
   # The manifest names the live generation; `resolveGeneration` is what
   # happens when that generation will not read back.
   resolved = resolveGeneration(baseDir, baseName, S.encrypted)
@@ -566,11 +550,8 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
   if schemaIn.slots.len == 0:
     schema = schemaIn
   else:
-    applied = applyColumnPolicy(S.config,
-      if S.config.rowIdentity: withIdentity(schemaIn) else: schemaIn)
-    if not applied.ok:
-      raise newException(ValueError, applied.err)
-    schema = applied.value
+    schema = applyColumnPolicy(S.config,
+      if S.config.rowIdentity: withIdentity(schemaIn) else: schemaIn).orRaise(ValueError)
   S.live = initLiveIndex()
   S.entries = initClusterBuild(crEntry, cmAppend, schema,
     S.sidecarStore, 0'u16,
@@ -626,15 +607,12 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
   ## the common case (an app started twice) an error, when the useful
   ## behaviour is to show the data and refuse the writes.
   var
-    validated: tuple[ok: bool, err: string] = (false, "")
     claimed: Answer[Lease] =
       default(Answer[Lease])
     folderCheck: FolderCheck = default(FolderCheck)
     paramsLoaded: ParamsLoad = default(ParamsLoad)
   result.config = normalizeGeistConfig(c)
-  validated = validateGeistConfig(result.config)
-  if not validated.ok:
-    raise newException(ValueError, validated.err)
+  validateGeistConfig(result.config).orRaise(ValueError)
   # Fail closed: a folder whose files do not validate is neither read nor written.
   folderCheck = checkFolder(baseDir, forWrite = not readOnly)
   if not folderCheck.ok:
@@ -650,9 +628,7 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
     raise newException(IOError, paramsLoaded.err)
   if paramsLoaded.found:
     result.config = applyParams(result.config, paramsLoaded.params)
-    validated = validateGeistConfig(result.config)
-    if not validated.ok:
-      raise newException(ValueError, validated.err)
+    validateGeistConfig(result.config).orRaise(ValueError)
   elif not readOnly and not storeHasData(baseDir, baseName):
     saveParams(baseDir, baseName, result.config)
   if not folderCheck.policy.sidecars:

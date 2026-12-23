@@ -93,7 +93,7 @@ proc createBox*(S: BoxShelf, kind, id, subject: string,
     r: tuple[ok: bool, rule: BoxRule] = S.rules.ruleOf(kind)
     H: BoxHead = BoxHead(kind: kind, id: id, owner: subject, trust: trust)
     B: BoxFile = nil
-    made: tuple[ok: bool, err: string] = (false, "")
+    made: Outcome = (false, "")
     full: string = ""
   if not r.ok or not validBoxId(id) or not mayBox(r.rule, H, subject, bxCreate):
     return refuseBox()
@@ -121,7 +121,7 @@ proc setBoxPeople*(S: BoxShelf, kind, id, subject: string,
     c: tuple[ok: bool, rule: BoxRule, box: BoxFile] =
       S.checkedBox(kind, id, subject, bxAdmin)
     H: BoxHead = BoxHead()
-    done: tuple[ok: bool, err: string] = (false, "")
+    done: Outcome = (false, "")
   if not c.ok:
     return refuseBox()
   H = c.box.head
@@ -137,8 +137,8 @@ proc expired(R: BoxRule, atMs, nowMs: uint64): bool {.role: parser, inline.} =
   ## R/atMs/nowMs: true when the rule keeps items for a time and it is over.
   result = R.keepMs > 0'u64 and nowMs > atMs + R.keepMs
 
-proc goneItems(S: BoxShelf, B: BoxFile, keys: openArray[string]): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "boxes|storageIo|write".} =
+proc goneItems(S: BoxShelf, B: BoxFile, keys: openArray[string]): Outcome {.
+    role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/B/keys: these items deleted, durably. Their space is the owner's again.
   var
     A: ByteSeq = @[]
@@ -237,7 +237,7 @@ proc labelError(B: BoxFile, data: openArray[uint8], label: string): string {.
     return "the signature does not belong to this box"
   result = ""
 
-proc writeItem(S: BoxShelf, B: BoxFile, item: BoxItem): tuple[ok: bool, err: string] {.
+proc writeItem(S: BoxShelf, B: BoxFile, item: BoxItem): Outcome {.
     role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/B/item: the item appended, its large data on disk first; usage moved.
   var
@@ -247,14 +247,14 @@ proc writeItem(S: BoxShelf, B: BoxFile, item: BoxItem): tuple[ok: bool, err: str
   if item.data.len >= boxInlineMax:
     blob = writeBlob(B, item.number, item.data)
     if not blob.ok:
-      return (false, blob.err)
+      return failed(blob.err)
     appendFrame(B, brItem, encodeBlobItem(item, blob.size, blob.hash))
   else:
     appendFrame(B, brItem, encodeItem(item))
   if old.blobBytes > 0:
     B.drop.add(old.number)
   S.charge(B.head.owner, 0, B.liveBytes - wasLive + blob.size - old.blobBytes)
-  result = (true, "")
+  result = succeeded()
 
 proc sameAsStored(R: BoxRule, B: BoxFile, subject, key: string,
     data: openArray[uint8]): bool {.role: parser, tag: "boxes".} =
@@ -286,7 +286,7 @@ proc putBoxItem*(S: BoxShelf, kind, id, subject, key: string,
       S.checkedBox(kind, id, subject, bxWrite)
     item: BoxItem = BoxItem()
     err: string = ""
-    wrote: tuple[ok: bool, err: string] = (false, "")
+    wrote: Outcome = (false, "")
   if not c.ok:
     return refuseBox()
   if c.rule.mode == bmLive:
@@ -404,7 +404,7 @@ proc takeBoxItem*(S: BoxShelf, kind, id, subject: string, nowMs: uint64): BoxRes
       S.checkedBox(kind, id, subject, bxTake)
     got: tuple[ok: bool, item: BoxItem] = (false, BoxItem())
     slot: BoxSlot = BoxSlot()
-    done: tuple[ok: bool, err: string] = (false, "")
+    done: Outcome = (false, "")
   if not c.ok:
     return refuseBox()
   result = BoxResult(ok: true, number: c.box.counter)
@@ -433,7 +433,7 @@ proc ackBoxItems*(S: BoxShelf, kind, id, subject: string,
     c: tuple[ok: bool, rule: BoxRule, box: BoxFile] =
       S.checkedBox(kind, id, subject, bxAck)
     n: int = 0
-    done: tuple[ok: bool, err: string] = (false, "")
+    done: Outcome = (false, "")
   if not c.ok:
     return refuseBox()
   for key in keys:

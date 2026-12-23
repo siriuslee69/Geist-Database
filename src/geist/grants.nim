@@ -135,15 +135,15 @@ proc grantIndex(T: GrantTable, subject, prefix: string): int {.role: parser.} =
     i = i + 1
 
 proc grant*(T: var GrantTable, subject, prefix: string,
-    rights: set[AccessRight]): tuple[ok: bool, err: string] {.role: actor.} =
+    rights: set[AccessRight]): Outcome {.role: actor.} =
   ## T/subject/prefix/rights: the grant for one subject at one prefix. An empty
   ## set removes the grant. A failed change leaves the table as it was.
   var
     i: int = -1
   if not validName(subject):
-    return (false, "subject '" & subject & "' has characters a name may not have")
+    return failed("subject '" & subject & "' has characters a name may not have")
   if not validName(prefix):
-    return (false, "prefix '" & prefix & "' is not an address path")
+    return failed("prefix '" & prefix & "' is not an address path")
   i = grantIndex(T, subject, prefix)
   if i >= 0 and rights.len == 0:
     T.grants.delete(i)
@@ -151,7 +151,7 @@ proc grant*(T: var GrantTable, subject, prefix: string,
     T.grants[i].rights = rights
   if i < 0 and rights.len > 0:
     T.grants.add GrantRow(subject: subject, prefix: prefix, rights: rights)
-  result = (true, "")
+  result = succeeded()
 
 proc coveringGrant(T: GrantTable, subject, path: string): int {.role: parser.} =
   ## T/subject/path: the index of the most specific grant covering `path`, or -1.
@@ -204,19 +204,19 @@ proc decodeGrants*(text: string): Answer[GrantTable] {.
       continue
     parts = line.split(grantSeparator)
     if parts.len != 3:
-      return refuse[GrantTable]("line " & $lineNo & " has " &
+      return failed("line " & $lineNo & " has " &
         $parts.len & " fields; a grant has 3")
     if not validName(parts[0]) or not validName(parts[1]):
-      return refuse[GrantTable]("line " & $lineNo & " has a bad name")
+      return failed("line " & $lineNo & " has a bad name")
     rights = parseRights(parts[2])
     if not rights.ok:
-      return refuse[GrantTable]("line " & $lineNo & " has bad rights '" &
+      return failed("line " & $lineNo & " has bad rights '" &
         parts[2] & "'")
     result.value.grants.add GrantRow(subject: parts[0], prefix: parts[1],
       rights: rights.rights)
   result.ok = true
 
-proc saveGrants*(dir: string, T: GrantTable): tuple[ok: bool, err: string] {.
+proc saveGrants*(dir: string, T: GrantTable): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## dir/T: the folder of the table, and the table to keep. The whole table is
   ## one row, so a save is all-or-nothing.
@@ -224,7 +224,7 @@ proc saveGrants*(dir: string, T: GrantTable): tuple[ok: bool, err: string] {.
     db: Session = openSession[GrantsStoreRow](dir, "main", appConfig(), "")
     row: GrantsStoreRow = GrantsStoreRow(key: grantsRowKey, body: encodeGrants(T))
     ids: seq[RowId] = db.findIds("key", grantsRowKey)
-    saved: tuple[ok: bool, err: string] = (false, "")
+    saved: Outcome = (false, "")
   try:
     if ids.len > 0:
       discard db.set(ids[0], row)
@@ -233,7 +233,7 @@ proc saveGrants*(dir: string, T: GrantTable): tuple[ok: bool, err: string] {.
     saved = db.save()
     result = (saved.ok, saved.err)
   except CatchableError as e:
-    result = (false, e.msg)
+    result = failed(e.msg)
   db.close()
 
 proc loadGrants*(dir: string): tuple[ok: bool, found: bool, table: GrantTable,

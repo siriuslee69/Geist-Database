@@ -58,8 +58,7 @@ proc parseSchemaSpec*(typeName, spec: string): Answer[Schema] {.
   var
     parts: seq[string] = @[]
     bits: seq[string] = @[]
-    kind: Answer[SlotKind] =
-      default(Answer[SlotKind])
+    kind: SlotKind = default(SlotKind)
     i: int = 0
     name: string = ""
   result.value.typeName = if typeName.len > 0: typeName else: "Record"
@@ -70,23 +69,21 @@ proc parseSchemaSpec*(typeName, spec: string): Answer[Schema] {.
       continue
     bits = parts[i].split(':')
     if bits.len != 2:
-      return refuse[Schema]("field '" & parts[i].strip() & "' must be written name:type")
+      return failed("field '" & parts[i].strip() & "' must be written name:type")
     name = bits[0].strip()
     if name.len == 0:
-      return refuse[Schema]("a field name must not be empty")
+      return failed("a field name must not be empty")
     # `__` is reserved for the columns Geist adds itself. A caller field by
     # that name would give a schema two columns claiming to be the row id.
     if name.startsWith("__"):
-      return refuse[Schema]("field '" & name &
+      return failed("field '" & name &
         "': names starting with __ are reserved for Geist's own columns (" &
         rowIdColumn & ", " & rowFlagsColumn & ")")
-    kind = slotKindFromName(bits[1])
-    if not kind.ok:
-      return refuse[Schema](kind.err)
-    result.value.slots.add defaultSlot(result.value.intern(name), kind.value)
+    kind = slotKindFromName(bits[1]).orReturn
+    result.value.slots.add defaultSlot(result.value.intern(name), kind)
     i = i + 1
   if result.value.slots.len == 0:
-    return refuse[Schema]("a schema needs at least one field")
+    return failed("a schema needs at least one field")
   result.ok = true
 
 proc describeSchema*(s: Schema): string {.role: helper,
@@ -287,7 +284,7 @@ proc buildRow*(s: Schema, values: Table[string, string],
     reference: Answer[ByteSeq] = answer[ByteSeq](@[])
   for key in values.keys:
     if s.slotIndex(key) < 0:
-      return refuse[ByteSeq]("no field '" & key & "' in schema (" &
+      return failed("no field '" & key & "' in schema (" &
         describeSchema(s) & ")")
   W = initRowWriter(s, store)
   if s.hasIdentityColumns():
@@ -309,11 +306,11 @@ proc buildRow*(s: Schema, values: Table[string, string],
     of skNull:
       W.writeColumn(@[])
     if number.err.len > 0:
-      return refuse[ByteSeq](number.err)
+      return failed(number.err)
     if not reference.ok:
-      return refuse[ByteSeq]("field '" & name & "': " & reference.err)
+      return failed("field '" & name & "': " & reference.err)
     if W.err.len > 0:
-      return refuse[ByteSeq](W.err)
+      return failed(W.err)
     i = i + 1
   result.value = W.finish()
   result.ok = true

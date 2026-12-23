@@ -119,14 +119,14 @@ proc readManifest*(baseDir: string): Answer[uint64] {.
     raw: string = ""
   p = manifestPath(baseDir)
   if not fileExists(p):
-    return refuse[uint64]("no generation manifest at " & p)
+    return failed("no generation manifest at " & p)
   raw = readFile(p).strip()
   try:
     result = answer[uint64](parseBiggestUInt(raw).uint64)
   except ValueError:
-    result = refuse[uint64]("malformed generation manifest: " & raw)
+    result = failed("malformed generation manifest: " & raw)
 
-proc commitManifest*(baseDir: string, n: uint64): tuple[ok: bool, err: string] {.
+proc commitManifest*(baseDir: string, n: uint64): Outcome {.
     role: dataWriter, tag: "keyLifecycle|storageIo|write".} =
   ## baseDir: store root.
   ## n: generation to publish. Written to a temporary file, fsynced and
@@ -286,8 +286,8 @@ proc encodeKeyFile(salt: ByteSeq, fileKey: Secret, K: KeySet): ByteSeq {.
   buf.appendU32Le(uint32(body.len));        buf.add(body)
   result = buf
 
-proc writeKeyFile*(path, password: string, K: KeySet): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "cryptoBoundary|keyLifecycle|storageIo|write".} =
+proc writeKeyFile*(path, password: string, K: KeySet): Outcome {.
+    role: dataWriter, tag: "cryptoBoundary|keyLifecycle|storageIo|write".} =
   ## path: `<name>.keys` destination.
   ## password: credential whose Argon2id output seals the master secret.
   ## K: key set being persisted. Always a fresh salt and a fresh Argon2id
@@ -297,8 +297,8 @@ proc writeKeyFile*(path, password: string, K: KeySet): tuple[ok: bool,
     fileKey: Secret = deriveFileKey(password, salt)
   result = replaceDurable(path, encodeKeyFile(salt, fileKey, K), private = true)
 
-proc sealKeyFile*(path, password: string, K: var KeySet): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "cryptoBoundary|keyLifecycle|storageIo|write".} =
+proc sealKeyFile*(path, password: string, K: var KeySet): Outcome {.
+    role: dataWriter, tag: "cryptoBoundary|keyLifecycle|storageIo|write".} =
   ## path/password: as for `writeKeyFile`.
   ## K: key set being persisted; its `sealing` is reused or refreshed.
   ##
@@ -347,14 +347,14 @@ proc decodeKeyFile(raw: ByteSeq, password: string): Answer[KeySet] {.role: parse
     bo: int = 0
     r: KeyRecord = default(KeyRecord)
   if not raw.startsWithText(keyFileMagic):
-    return refuse[KeySet]("not a Geist key file")
+    return failed("not a Geist key file")
   salt = raw.takeSized(o, 4)
   sealedMaster = raw.takeSized(o, 4)
   tag = raw.takeSized(o, 4)
   body = raw.takeSized(o, 4)
   fileKey = deriveFileKey(password, salt)
   if not verifyTag(mkCombined, fileKey, sealedMaster & body, salt, tag):
-    return refuse[KeySet]("key file rejected: wrong password or tampering")
+    return failed("key file rejected: wrong password or tampering")
   strm = deriveStreamKeys(fileKey, salt)
   result.value.master = initSecret(applyKeystream(ckCascade, strm, 0'u64,
     sealedMaster))
@@ -381,11 +381,11 @@ proc readKeyFile*(path, password: string): Answer[KeySet] {.role: dataFetcher,
   ## path: `<name>.keys` source. password: see `decodeKeyFile`. A file cut short
   ## or changed is an answer, never a crash.
   if not fileExists(path):
-    return refuse[KeySet]("no key file at " & path)
+    return failed("no key file at " & path)
   try:
     result = decodeKeyFile(cast[ByteSeq](readFile(path)), password)
   except ValueError as e:
-    result = refuse[KeySet]("key file is damaged: " & e.msg)
+    result = failed("key file is damaged: " & e.msg)
 
 ## ----------------------------- ledger -------------------------------
 
@@ -438,8 +438,7 @@ proc decodeLedger(A: openArray[uint8], o: var int): Ledger {.role: parser,
     result.entries.add decodeLedgerEntry(A, o)
     i = i + 1
 
-proc writeLedgerFile*(path: string, L: openArray[Ledger]): tuple[ok: bool,
-    err: string] {.role: dataWriter,
+proc writeLedgerFile*(path: string, L: openArray[Ledger]): Outcome {.role: dataWriter,
     tag: "ledger|storageIo|write".} =
   ## path: `<name>.ledger` destination.
   ## L: one ledger per sealed cluster, in cluster order. Public material:
@@ -465,14 +464,14 @@ proc decodeLedgerFile(raw: ByteSeq): Answer[seq[Ledger]] {.role: parser,
     i: int = 0
     check: ByteSeq = @[]
   if raw.len < 36:
-    return refuse[seq[Ledger]]("ledger file is truncated")
+    return failed("ledger file is truncated")
   check = @(blake3TyrHash(raw[0 ..< raw.len - 32], 32))
   while i < 32:
     if check[i] != raw[raw.len - 32 + i]:
-      return refuse[seq[Ledger]]("ledger file failed integrity check")
+      return failed("ledger file failed integrity check")
     i = i + 1
   if not raw.startsWithText(ledgerMagic):
-    return refuse[seq[Ledger]]("ledger from an older Geist: its batches carry no integrity " &
+    return failed("ledger from an older Geist: its batches carry no integrity " &
       "digest or authentication tag, so it is refused. Recreate the store.")
   o = ledgerMagic.len
   n = raw.takeCount(o, 4, ledgerLeast)
@@ -486,11 +485,11 @@ proc readLedgerFile*(path: string): Answer[seq[Ledger]] {.role: dataFetcher,
     tag: "ledger|read|storageIo".} =
   ## path: `<name>.ledger` source. A damaged file is an answer, never a crash.
   if not fileExists(path):
-    return refuse[seq[Ledger]]("no ledger file at " & path)
+    return failed("no ledger file at " & path)
   try:
     result = decodeLedgerFile(cast[ByteSeq](readFile(path)))
   except ValueError as e:
-    result = refuse[seq[Ledger]]("ledger file is damaged: " & e.msg)
+    result = failed("ledger file is damaged: " & e.msg)
 
 ## ----------------------------- rekey --------------------------------
 

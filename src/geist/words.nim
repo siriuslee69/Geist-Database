@@ -111,12 +111,12 @@ proc fromWords*(text: string): Answer[seq[uint8]] {.
     v: int = 0
     digest: Sha256Digest = default(Sha256Digest)
   if W.len notin [12, 15, 18, 21, 24]:
-    return refuse[seq[uint8]]("expected 12, 15, 18, 21 or 24 words, got " & $W.len)
+    return failed("expected 12, 15, 18, 21 or 24 words, got " & $W.len)
   bits = newSeq[uint8]((W.len * wordBits + 7) div 8)
   while i < W.len:
     v = indexOfWord(W[i])
     if v < 0:
-      return refuse[seq[uint8]]("word " & $(i + 1) & " ('" & W[i] &
+      return failed("word " & $(i + 1) & " ('" & W[i] &
         "') is not in the list")
     bits.setBits(i * wordBits, v)
     i = i + 1
@@ -126,7 +126,7 @@ proc fromWords*(text: string): Answer[seq[uint8]] {.
   i = 0
   while i < n div 4:
     if bitAt(bits, n * 8 + i) != bitAt(digest, i):
-      return refuse[seq[uint8]]("the words do not check out: one is mistyped or " &
+      return failed("the words do not check out: one is mistyped or " &
         "they are in the wrong order")
     i = i + 1
   result.ok = true

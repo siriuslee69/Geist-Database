@@ -113,13 +113,13 @@ proc finishSidecar*(S: var SidecarStore, W: var SidecarWriter): Answer[Ref] {.
     done: bool = false
   if W.failed.len > 0:
     W.abortSidecar()
-    return refuse[Ref](W.failed)
+    return failed(W.failed)
   done = syncFile(W.file)
   W.file.close()
   W.file = nil
   if not done:
     W.abortSidecar()
-    return refuse[Ref]("fsync failed on " & W.path)
+    return failed("fsync failed on " & W.path)
   hash = finalBlake3(W.hasher, fullDigestBytes)
   locator = sidecarLocator(hash)
   result = answer(Ref(target: rtSidecar, hash: hash))

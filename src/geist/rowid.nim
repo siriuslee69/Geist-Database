@@ -340,7 +340,7 @@ proc restampRow*(s: Schema, A: openArray[uint8], id: RowId,
   offsets = fieldOffsets(s, A)
   while i < s.slots.len:
     if s.isExternal(A, offsets, i):
-      return refuse[ByteSeq]("column '" & s.nameOf(s.slots[i].nameId) &
+      return failed("column '" & s.nameOf(s.slots[i].nameId) &
         "' holds a sidecar reference, so this row cannot be re-identified; " &
         "send it with the id its own database gave it")
     i = i + 1
@@ -351,7 +351,7 @@ proc restampRow*(s: Schema, A: openArray[uint8], id: RowId,
   while i < s.slots.len:
     W.writeColumn(s.rawAt(A, offsets, i))
     if W.err.len > 0:
-      return refuse[ByteSeq](W.err)
+      return failed(W.err)
     i = i + 1
   result = answer(W.finish())
 

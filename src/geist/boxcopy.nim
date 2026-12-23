@@ -27,6 +27,7 @@ import ./durable
 import ./boxtypes
 import ./boxlog
 import ./boxshelf
+import protocols/containers/answer
 
 const
   boxCopyChunkBytes* = 512 * 1024
@@ -146,16 +147,16 @@ proc boxBlobBytes*(S: BoxShelf, kind, id: string, number: uint64): tuple[ok: boo
   result = (true, cast[ByteSeq](readFile(got.box.blobPath(number))))
 
 proc putBoxBlob*(S: BoxShelf, kind, id: string, number: uint64,
-    bytes: openArray[uint8]): tuple[ok: bool, err: string] {.role: dataWriter,
+    bytes: openArray[uint8]): Outcome {.role: dataWriter,
     tag: "boxes|appApi|storageIo|write".} =
   ## S/kind/id/number/bytes: a large item, kept before the record that names it.
   ## The record's hash is checked against these bytes when the item is read.
   if not validBoxId(id):
-    return (false, boxRefused)
+    return failed(boxRefused)
   result = writeDurable(S.boxDir(kind, id) / boxBlobDir / $number, bytes)
 
-proc replaceLog(S: BoxShelf, kind, id: string, C: BoxCopyChunk): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "boxes|storageIo|write".} =
+proc replaceLog(S: BoxShelf, kind, id: string, C: BoxCopyChunk): Outcome {.
+    role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/kind/id/C: the log starts over with this chunk.
   var
     dir: string = S.boxDir(kind, id)
@@ -178,8 +179,8 @@ proc replaceLog(S: BoxShelf, kind, id: string, C: BoxCopyChunk): tuple[ok: bool,
   S.rememberBox(name, B)
   S.charge(B.head.owner, if was == 0'i64: 1 else: 0, B.size - was)
 
-proc appendRecords(S: BoxShelf, B: BoxFile, C: BoxCopyChunk): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "boxes|storageIo|write".} =
+proc appendRecords(S: BoxShelf, B: BoxFile, C: BoxCopyChunk): Outcome {.
+    role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/B/C: records added at the end of the log, every one checked first.
   var
     tmp: string = B.logPath() & ".in"
@@ -190,19 +191,19 @@ proc appendRecords(S: BoxShelf, B: BoxFile, C: BoxCopyChunk): tuple[ok: bool,
     was: int64 = B.size
   writeFile(tmp, cast[string](C.bytes))
   if not open(f, tmp, fmRead):
-    return (false, "cannot read " & tmp)
+    return failed("cannot read " & tmp)
   while pos < int64(C.bytes.len):
     r = readFrameAt(f, pos)
     if not r.ok:
       f.close()
       removeFile(tmp)
-      return (false, "a record of this chunk is damaged")
+      return failed("a record of this chunk is damaged")
     pos = pos + r.frameBytes
   f.close()
   removeFile(tmp)
   if not B.writer.appendBytes(C.bytes):
     discard reloadBox(B)
-    return (false, "could not write to " & B.logPath() & " (is the disk full?)")
+    return failed("could not write to " & B.logPath() & " (is the disk full?)")
   B.dirty = true
   result = syncBox(B)
   if not result.ok:
@@ -211,27 +212,26 @@ proc appendRecords(S: BoxShelf, B: BoxFile, C: BoxCopyChunk): tuple[ok: bool,
   if result.ok:
     S.charge(B.head.owner, 0, B.size - was)
 
-proc continueLog(S: BoxShelf, kind, id: string, C: BoxCopyChunk): tuple[ok: bool,
-    err: string] {.role: orchestrator.} =
+proc continueLog(S: BoxShelf, kind, id: string, C: BoxCopyChunk): Outcome {.role: orchestrator.} =
   ## S/kind/id/C: a chunk that must pick up exactly where this log ends.
   var
     got: tuple[found: bool, box: BoxFile] = S.boxOf(kind, id)
   if not got.found or got.box.logId != C.logId or got.box.size != C.offset:
-    return (false, "this chunk does not continue the log here")
+    return failed("this chunk does not continue the log here")
   result = S.appendRecords(got.box, C)
 
-proc applyBoxLog*(S: BoxShelf, kind, id: string, C: BoxCopyChunk): tuple[ok: bool,
-    err: string] {.role: orchestrator, tag: "boxes|appApi|storageIo|write".} =
+proc applyBoxLog*(S: BoxShelf, kind, id: string, C: BoxCopyChunk): Outcome {.
+    role: orchestrator, tag: "boxes|appApi|storageIo|write".} =
   ## S/kind/id/C: a chunk from `boxLogSince`. A chunk that does not continue this
   ## log exactly, and is no fresh start either, is refused and changes nothing.
   var
     got: tuple[found: bool, box: BoxFile] = (false, nil)
   if not validBoxId(id) or not S.rules.ruleOf(kind).ok:
-    return (false, boxRefused)
+    return failed(boxRefused)
   try:
     result = if C.offset == 0'i64: S.replaceLog(kind, id, C) else: S.continueLog(kind, id, C)
     got = S.boxOf(kind, id)
     if result.ok and got.found:
       S.counters[boxName(kind, id)] = got.box.counter
   except CatchableError as e:
-    result = (false, e.msg)
+    result = failed(e.msg)

@@ -55,15 +55,15 @@ proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
       Answer[JsonNode](ok: false, value: newJObject(), err: "")
     report: DocReport = DocReport(ok: true)
   if not opened.ok:
-    return refuse[T](opened.err)
+    return failed(opened.err)
   parsed = parseDoc(bytesToString(opened.value), dfJson)
   if not parsed.ok:
-    return refuse[T]("the sealed bytes are not an object: " &
+    return failed("the sealed bytes are not an object: " &
       parsed.err)
   result.value = default(T)
   fromNode(parsed.value, result.value, "", report)
   if report.mistyped.len > 0:
-    return refuse[T]("sealed from a different type; these " &
+    return failed("sealed from a different type; these " &
       "fields do not fit: " & $report.mistyped)
   result.ok = true
 

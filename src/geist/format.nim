@@ -116,10 +116,10 @@ proc decodeHeader*(A: openArray[uint8]): Answer[FileHeader] {.
   var
     i: int = 0
   if A.len < headerBytes:
-    return refuse[FileHeader]("file shorter than a Geist header")
+    return failed("file shorter than a Geist header")
   while i < geistMagic.len:
     if A[i] != uint8(geistMagic[i]):
-      return refuse[FileHeader]("not a Geist file: bad magic")
+      return failed("not a Geist file: bad magic")
     i = i + 1
   result.value.version = A.readU16Le(8)
   result.value.clusterCount = A.readU32Le(10)

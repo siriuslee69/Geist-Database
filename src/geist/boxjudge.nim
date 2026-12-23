@@ -193,5 +193,5 @@ proc judgeBox*(S: BoxShelf, kind, id, subject: string, nowMs: uint64,
   var
     got: BoxResult = S.fetchBoxItems(kind, id, subject, 0, high(int), nowMs)
   if not got.ok:
-    return refuse[seq[WriterRhythm]](got.err)
+    return failed(got.err)
   result = answer(judgeItems(got.items, R))

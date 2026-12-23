@@ -211,7 +211,7 @@ proc toSeq*[T](C: Collection[T]): seq[T] {.role: parser,
   for x in C.items:
     result.add x
 
-proc save*[T](C: var Collection[T]): tuple[ok: bool, err: string] {.
+proc save*[T](C: var Collection[T]): Outcome {.
     role: orchestrator, tag: "appApi|db|write".} =
   ## C: collection flushed to its artifact set.
   result = C.session.save()
@@ -254,7 +254,7 @@ proc artifacts*[T](C: Collection[T]): seq[string] {.role: parser, inline,
   result = C.session.artifactSet()
 
 proc migrateAppended*[T: object](source: Collection[T], target: var Collection[T]):
-    tuple[ok: bool, err: string] {.role: orchestrator, tag: "appApi|db|write".} =
+    Outcome {.role: orchestrator, tag: "appApi|db|write".} =
   ## source: open the older collection as T so openSession checks its prefix.
   ## target: a separate empty collection of T. Copy live rows and their IDs,
   ## without replicating the source history. Save once after staging all rows.
@@ -264,18 +264,18 @@ proc migrateAppended*[T: object](source: Collection[T], target: var Collection[T
     expected = schemaFor[T]()
     staged: seq[Row] = @[]
   if not target.isWritable() or target.session.logCount() != 0:
-    return (false, "migration needs an empty writable destination")
+    return failed("migration needs an empty writable destination")
   if source.isEncrypted() and not target.isEncrypted():
-    return (false, "an encrypted source needs an encrypted destination")
+    return failed("an encrypted source needs an encrypted destination")
   if not old.hasIdentity() or not fresh.hasIdentity() or
       old.slots.len >= fresh.slots.len or
       fresh.slots.len != expected.slots.len + identityColumnCount:
-    return (false, "migration requires added columns and row identities")
+    return failed("migration requires added columns and row identities")
   for i, field in expected.slots:
     var
       slot = fresh.slots[i + identityColumnCount]
     if fresh.nameOf(slot.nameId) != expected.nameOf(field.nameId) or slot.kind != field.kind:
-      return (false, "destination schema differs from the requested record type")
+      return failed("destination schema differs from the requested record type")
   for i, value in source.pairs:
     var
       pos = source.session.livePosition(uint32(i))
@@ -283,9 +283,9 @@ proc migrateAppended*[T: object](source: Collection[T], target: var Collection[T
       identity = old.identityOf(raw.data)
       built = toRowBytes(value, fresh, target.session.sidecarStore, identity.id, identity.flags)
     if built.err.len > 0:
-      return (false, built.err)
+      return failed(built.err)
     if built.truncated != 0 or identity.id == 0:
-      return (false, "migration would lose data or row identity")
+      return failed("migration would lose data or row identity")
     staged.add Row(data: move(built.data))
   for record in staged:
     var

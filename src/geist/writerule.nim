@@ -83,10 +83,10 @@ proc readWriteRule*(n: JsonNode, where: string): Answer[WriteRule] {.
     return answer(r)
   complaint = checkKeys(n, ruleKeys, where)
   if complaint.len > 0:
-    return refuse[WriteRule](complaint)
+    return failed(complaint)
   r.mode = n.setting("mode", "")
   if r.mode.len > 0 and not modeOf(r.mode).ok:
-    return refuse[WriteRule](where & " mode must be manual, onChange, interval or " &
+    return failed(where & " mode must be manual, onChange, interval or " &
       "volatile, got '" & r.mode & "'")
   r.everySeconds = n.setting("everySeconds", 0'u32)
   r.everyRows = n.setting("everyRows", 0'u32)
@@ -98,7 +98,7 @@ proc readWriteRule*(n: JsonNode, where: string): Answer[WriteRule] {.
   r.copies = n.setting("copies", 0)
   r.copiesNamed = n.hasKey("copies")
   if r.copies < 0 or r.copies > 255:
-    return refuse[WriteRule](where & " copies must be 0 to 255")
+    return failed(where & " copies must be 0 to 255")
   r.backupEverySeconds = n.setting("backupEverySeconds", 0'u32)
   r.backupEveryWrites = n.setting("backupEveryWrites", 0'u32)
   result = answer(r)

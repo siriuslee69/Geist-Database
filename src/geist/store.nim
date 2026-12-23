@@ -264,7 +264,7 @@ proc auxRegion(C: ClusterBuild): ByteSeq {.role: helper,
   result = encodeOffsets(C.rowOffsets)
 
 proc writeGeistFile*(path: string, C: openArray[ClusterBuild],
-    generation: uint64 = 1'u64): tuple[ok: bool, err: string] {.
+    generation: uint64 = 1'u64): Outcome {.
     role: dataWriter, tag: "db|storageIo|write".} =
   ## path: destination file.
   ## C: clusters written in order; index order is file order.
@@ -327,8 +327,7 @@ proc writeGeistFile*(path: string, C: openArray[ClusterBuild],
   # the manifest is about to promise all three are on disk. See durable.nim.
   result = writeDurable(path, buf)
 
-proc stampGeneration*(path: string, n: uint64): tuple[ok: bool,
-    err: string] {.role: dataWriter,
+proc stampGeneration*(path: string, n: uint64): Outcome {.role: dataWriter,
     tag: "db|storageIo|write".} =
   ## path: an existing Geist file whose header generation is rewritten.
   ## n: the generation it is being published AS.
@@ -343,16 +342,16 @@ proc stampGeneration*(path: string, n: uint64): tuple[ok: bool,
     raw: ByteSeq = @[]
     head: ByteSeq = @[]
   if not fileExists(path):
-    return (false, "no such Geist file: " & path)
+    return failed("no such Geist file: " & path)
   try:
     raw = cast[ByteSeq](readFile(path))
     if raw.len < headerBytes:
-      return (false, "file is shorter than a Geist header: " & path)
+      return failed("file is shorter than a Geist header: " & path)
     head = raw
     head.putU64(14, n)
     result = writeDurable(path, head)
   except CatchableError as exc:
-    result = (false, exc.msg)
+    result = failed(exc.msg)
 
 proc readAt*(path: string, at: uint64, n: int): ByteSeq {.role: dataFetcher,
     tag: "db|storageIo|read".} =
@@ -403,27 +402,24 @@ proc readIndex*(path: string): Answer[GeistFile] {.
   ## `headerBytes + indexEntryBytes * clusterCount` regardless of file size.
   var
     head: ByteSeq = @[]
-    decoded: Answer[FileHeader] =
-      default(Answer[FileHeader])
+    decoded: FileHeader = default(FileHeader)
     raw: ByteSeq = @[]
     i: int = 0
   if not fileExists(path):
-    return refuse[GeistFile]("no such Geist file: " & path)
+    return failed("no such Geist file: " & path)
   try:
     head = readAt(path, 0'u64, headerBytes)
-    decoded = decodeHeader(head)
-    if not decoded.ok:
-      return refuse[GeistFile](decoded.err)
+    decoded = decodeHeader(head).orReturn
     # The index length comes from the header; readAt refuses it when the
     # file is not that long, instead of allocating what a bad count says.
     raw = readAt(path, uint64(headerBytes),
-      int(decoded.value.clusterCount) * indexEntryBytes)
+      int(decoded.clusterCount) * indexEntryBytes)
   except IOError as exc:
-    return refuse[GeistFile](exc.msg)
-  result.value.header = decoded.value
+    return failed(exc.msg)
+  result.value.header = decoded
   result.value.indexBytes = headerBytes +
-    int(decoded.value.clusterCount) * indexEntryBytes
-  while i < int(decoded.value.clusterCount):
+    int(decoded.clusterCount) * indexEntryBytes
+  while i < int(decoded.clusterCount):
     result.value.index.add decodeIndexEntry(raw, i * indexEntryBytes)
     i = i + 1
   result.ok = true

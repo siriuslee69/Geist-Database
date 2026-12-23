@@ -284,19 +284,15 @@ proc geistDefaults*(): GeistDefaults {.role: parser, stage: stDone,
   {.gcsafe.}:
     result = activeDefaults
 
-proc initGeistDefaults*(path: string = libraryConfigName): tuple[ok: bool,
-    err: string] {.role: configurator,
+proc initGeistDefaults*(path: string = libraryConfigName): Outcome {.role: configurator,
     tag: "config|lifecycle|read".} =
   ## path: configs/default.toml, read and adopted in one step. A missing file is
   ## success -- the built-in defaults ARE the answer in that case.
   var
-    got: Answer[GeistDefaults] =
-      default(Answer[GeistDefaults])
-  got = loadGeistDefaults(path)
-  if not got.ok:
-    return (false, got.err)
-  useGeistDefaults(got.value)
-  result = (true, "")
+    got: GeistDefaults = default(GeistDefaults)
+  got = loadGeistDefaults(path).orReturn
+  useGeistDefaults(got)
+  result = succeeded()
 
 proc defaultGeistConfig*(): GeistConfig {.role: configurator,
     tag: "appApi|config".} =
@@ -326,17 +322,14 @@ proc loadUserConfig*(path: string = userConfigName): Answer[UserConfig] {.
   ##   preset = "secure-app"
   ##   passwordFile = "secrets/db.pw"
   var
-    doc: Answer[JsonNode] =
-      default(Answer[JsonNode])
+    doc: JsonNode = default(JsonNode)
     db: JsonNode = default(JsonNode)
     complaint: string = ""
-  doc = tomlOf(path)
-  if not doc.ok:
-    return refuse[UserConfig](doc.err)
-  db = doc.value.section("database")
+  doc = tomlOf(path).orReturn
+  db = doc.section("database")
   complaint = checkKeys(db, ["path", "preset", "passwordFile"], "[database]")
   if complaint.len > 0:
-    return refuse[UserConfig](complaint)
+    return failed(complaint)
   result.value.path = db.setting("path", "")
   result.value.preset = db.setting("preset", "")
   result.value.passwordFile = db.setting("passwordFile", "")

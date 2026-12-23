@@ -59,16 +59,16 @@ proc visibleRows*(s: Session): seq[Row] {.role: dataFetcher,
     result.add s.visibleRow(i)
     i = i + 1'u32
 
-proc writeTable(path: string, t: Answer[string]): tuple[ok: bool, err: string] {.role: dataWriter,
+proc writeTable(path: string, t: Answer[string]): Outcome {.role: dataWriter,
     tag: "db|storageIo|write".} =
   ## path/t: the rendered file, written -- or why it was not.
   if not t.ok:
-    return (false, t.err)
+    return failed(t.err)
   try:
     writeFile(path, t.value)
-    result = (true, "")
+    result = succeeded()
   except IOError as exc:
-    result = (false, path & ": " & exc.msg)
+    result = failed(path & ": " & exc.msg)
 
 proc styledFor(path: string, style: TableTextStyle): TableTextStyle {.
     role: configurator, inline, tag: "db|config".} =
@@ -77,7 +77,7 @@ proc styledFor(path: string, style: TableTextStyle): TableTextStyle {.
   result.format = formatOf(path)
 
 proc exportTable*[K: Secret | string](s: Session, path: string,
-    style: TableTextStyle, sealer: K): tuple[ok: bool, err: string] {.
+    style: TableTextStyle, sealer: K): Outcome {.
     role: orchestrator, tag: "appApi|cryptoBoundary|db|storageIo|write".} =
   ## s: the open database.
   ## path: where to write; `.json` is JSON, anything else TOML.
@@ -88,8 +88,7 @@ proc exportTable*[K: Secret | string](s: Session, path: string,
     styledFor(path, style), sealer, s.sidecarStore))
 
 proc exportTable*(s: Session, path: string,
-    style: TableTextStyle = defaultTableTextStyle()): tuple[ok: bool,
-    err: string] {.role: orchestrator,
+    style: TableTextStyle = defaultTableTextStyle()): Outcome {.role: orchestrator,
     tag: "appApi|db|storageIo|write".} =
   ## s/path/style: as above, nothing sealed.
   result = s.exportTable(path, style, initSecret([]))
@@ -167,11 +166,11 @@ proc importRows*(S: var Session, t: TextTable,
   if refused.len == 0:
     refused = S.checkRows(t)
   if refused.len > 0:
-    return refuse[int](refused)
+    return failed(refused)
   try:
     result = answer(S.storeRows(t, freshIds))
   except CatchableError as exc:
-    result = refuse[int](exc.msg)
+    result = failed(exc.msg)
 
 proc importTable*[K: Secret | string](S: var Session, path: string,
     sealer: K, freshIds: bool = false): Answer[int] {.
@@ -181,11 +180,8 @@ proc importTable*[K: Secret | string](S: var Session, path: string,
   ## sealer: the key or password that opens the file's sealed columns.
   ## freshIds: see the table at the top.
   var
-    got: Answer[TextTable] =
-      readTableFile(path, sealer)
-  if not got.ok:
-    return refuse[int](got.err)
-  result = S.importRows(got.value, freshIds)
+    got: TextTable = readTableFile(path, sealer).orReturn
+  result = S.importRows(got, freshIds)
 
 proc importTable*(S: var Session, path: string,
     freshIds: bool = false): Answer[int] {.

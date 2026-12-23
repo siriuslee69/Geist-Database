@@ -62,7 +62,7 @@ proc sealKeyOf(o: Options): KeyResult {.role: dataFetcher,
     fail("--seal-key " & o.sealKey & ": " & result.err)
 
 proc exportedBy(o: Options, db: Session, path: string,
-    style: TableTextStyle): tuple[ok: bool, err: string] {.
+    style: TableTextStyle): Outcome {.
     role: orchestrator, tag: "cli|cryptoBoundary|db|write".} =
   ## o/db/path/style: the export, sealed the way the options say.
   if o.sealPasswordFile.len > 0:
@@ -85,7 +85,7 @@ proc cmdExport*(o: Options) {.role: actor,
   ## o: options with one file argument; .json is JSON, anything else TOML.
   var
     db: Session = default(Session)
-    done: tuple[ok: bool, err: string] = (false, "")
+    done: Outcome = (false, "")
     count: uint32 = 0'u32
   if o.args.len != 1:
     fail("export needs one file: geist export notes.toml")
@@ -105,7 +105,7 @@ proc cmdImport*(o: Options) {.role: actor,
     got: Answer[TextTable] =
       default(Answer[TextTable])
     done: Answer[int] = default(Answer[int])
-    saved: tuple[ok: bool, err: string] = (false, "")
+    saved: Outcome = (false, "")
     db: Session = default(Session)
   if o.args.len != 1:
     fail("import needs one file: geist import notes.toml")

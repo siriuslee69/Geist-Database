@@ -38,6 +38,7 @@
 import std/os
 
 import runePragmas
+import protocols/containers/answer
 
 when defined(posix):
   import std/posix
@@ -84,7 +85,7 @@ proc syncFile*(f: File): bool {.role: dataWriter,
   else:
     result = true
 
-proc syncDir*(dir: string): tuple[ok: bool, err: string] {.role: dataWriter,
+proc syncDir*(dir: string): Outcome {.role: dataWriter,
     tag: "storageIo|write".} =
   ## dir: directory whose ENTRY LIST is made durable, which is what a
   ## rename actually changes. Renaming without this can leave a committed
@@ -94,19 +95,19 @@ proc syncDir*(dir: string): tuple[ok: bool, err: string] {.role: dataWriter,
   ## metadata journal covers the rename, so this succeeds by doing nothing.
   var
     fd: cint = 0
-  result = (true, "")
+  result = succeeded()
   when defined(posix):
     if dir.len == 0:
-      return (true, "")
+      return succeeded()
     fd = open(dir.cstring, O_RDONLY)
     if fd < 0:
-      return (false, "cannot open directory for sync: " & dir)
+      return failed("cannot open directory for sync: " & dir)
     if fsync(fd) != 0:
       discard close(fd)
-      return (false, "fsync failed on directory: " & dir)
+      return failed("fsync failed on directory: " & dir)
     discard close(fd)
 
-proc shortenFile*(path: string, bytes: int64): tuple[ok: bool, err: string] {.
+proc shortenFile*(path: string, bytes: int64): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## path/bytes: the file keeps its first `bytes` bytes, and that is on the disk
   ## when this returns. Needs no free room, so it works on a full disk.
@@ -116,7 +117,7 @@ proc shortenFile*(path: string, bytes: int64): tuple[ok: bool, err: string] {.
   when defined(windows):
     var high: LONG = 0
   if not open(f, path, fmReadWriteExisting):
-    return (false, "cannot open for writing: " & path)
+    return failed("cannot open for writing: " & path)
   when defined(windows):
     high = LONG(bytes shr 32)
     discard setFilePointer(getOsFileHandle(f), LONG(cast[int32](bytes and 0xFFFFFFFF)), addr high,
@@ -127,8 +128,8 @@ proc shortenFile*(path: string, bytes: int64): tuple[ok: bool, err: string] {.
   done = done and syncFile(f)
   f.close()
   if not done:
-    return (false, "cannot shorten " & path)
-  result = (true, "")
+    return failed("cannot shorten " & path)
+  result = succeeded()
 
 proc keepPrivate(path: string, private: bool) {.role: dataWriter,
     tag: "storageIo|write".} =
@@ -176,7 +177,7 @@ proc replaceDurable*(path: string, A: openArray[uint8], private: bool = false): 
   ## A: payload. private: only the owner may read it.
   var
     tmp: string = path & ".tmp"
-    written: tuple[ok: bool, err: string] = writeDurable(tmp, A, private)
+    written: Outcome = writeDurable(tmp, A, private)
   if not written.ok:
     return written
   try:
@@ -186,7 +187,7 @@ proc replaceDurable*(path: string, A: openArray[uint8], private: bool = false): 
     return (false, exc.msg)
   result = syncDir(parentDir(path))
 
-proc replaceDurable*(path, s: string, private: bool = false): tuple[ok: bool, err: string] {.
+proc replaceDurable*(path, s: string, private: bool = false): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## path/s: the same replacement for text -- the manifest and the lock
   ## file, both of which are one line a person may want to read.

@@ -44,13 +44,10 @@ proc trackFile*(s: SidecarStore, path: string, name: string = ""): Answer[Tracke
     hash: ByteSeq = @[]
     size: int64 = 0
     loc: SidecarLocator = SidecarLocator()
-    put: tuple[ok: bool, err: string] = (false, "")
   if not s.canEscape():
-    result.err = "sidecars are off for this store, so a file cannot be tracked"
-    return
+    return failed("sidecars are off for this store, so a file cannot be tracked")
   if not fileExists(path):
-    result.err = "no file to track at " & path
-    return
+    return failed("no file to track at " & path)
   hash = hashFileFor(s.hash, path)
   size = getFileSize(path)
   loc.kind = "path"
@@ -59,10 +56,7 @@ proc trackFile*(s: SidecarStore, path: string, name: string = ""): Answer[Tracke
   loc.name = if name.len > 0: name else: extractFilename(path)
   loc.target = absolutePath(path)
   if s.storedAt(sidecarLocator(hash)).len == 0:
-    put = putLocator(s, loc)
-    if not put.ok:
-      result.err = put.err
-      return
+    putLocator(s, loc).orReturn
   result.value = TrackedFile(path: loc.target, name: loc.name, size: size,
     file: Ref(target: rtSidecar, hash: hash))
   result.ok = true
@@ -101,12 +95,8 @@ proc trackFolderInto*[T: object](S: var Session, dir: string,
   ## turns a tracked file into the user's row type, so the row can carry its own
   ## metadata fields as well as the reference.
   var
-    got: Answer[seq[TrackedFile]] =
-      default(Answer[seq[TrackedFile]])
-  got = trackFolder(S.sidecarStore, dir, recursive, suffix)
-  if not got.ok:
-    result.err = got.err
-    return
-  for t in got.value:
+    got: seq[TrackedFile] = @[]
+  got = trackFolder(S.sidecarStore, dir, recursive, suffix).orReturn
+  for t in got:
     result.value.add S.put(make(t))
   result.ok = true

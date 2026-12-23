@@ -80,7 +80,7 @@ proc `$`*(s: Session): string {.role: helper,
 ## session that just published a generation can know.
 
 
-proc syncTransposed*(S: var Session): tuple[ok: bool, err: string] {.
+proc syncTransposed*(S: var Session): Outcome {.
     role: orchestrator, tag: "appApi|db|storageIo|write".} =
   ## S: rebuild the column copy from what is on disk NOW, whatever the
   ## configured mode says.
@@ -91,9 +91,9 @@ proc syncTransposed*(S: var Session): tuple[ok: bool, err: string] {.
   ## have yet -- the copy would then be the newer of the two, which is the
   ## one state the freshness check cannot express.
   if S.config.transpose == tmNone:
-    return (false, "this database is configured with transpose = tmNone")
+    return failed("this database is configured with transpose = tmNone")
   if S.dirty:
-    return (false, "there are unsaved rows; save first, or the column " &
+    return failed("there are unsaved rows; save first, or the column " &
       "copy would hold rows the store does not")
   result = S.writeTransposedNow(S.generation)
 
@@ -111,7 +111,7 @@ proc transposedView*(S: Session): Answer[TransposedFile] {.
   var
     state: TransposeStatus = S.transposeState()
   if state.state != tsCurrent:
-    return refuse[TransposedFile]("column copy is " & describeTransposeState(state.state, state.live,
+    return failed("column copy is " & describeTransposeState(state.state, state.live,
         state.built))
   result = openTransposed(state.path)
 

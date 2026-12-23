@@ -198,23 +198,17 @@ proc parseNote*(text: string, needHash: bool = true): Answer[SidecarNote] {.
   ## needHash: false for a signed text that stands for no payload (a request, see
   ##   a request). Its hash may be missing; every other check stays the same.
   var
-    got: Answer[Table[string, string]] =
-      parseKeyFile(text)
-  if not got.ok:
-    result.err = got.err
-    return
-  if got.value.getOrDefault(noteMarker, "") != "1":
-    result.err = "not a note this build reads (no " & noteMarker & " = 1)"
-    return
-  if needHash and not got.value.hasKey("hash"):
-    result.err = "a note must say its hash"
-    return
-  result.value.hash = unhexText(got.value.getOrDefault("hash", ""))
+    got: Table[string, string] = parseKeyFile(text).orReturn
+  if got.getOrDefault(noteMarker, "") != "1":
+    return failed("not a note this build reads (no " & noteMarker & " = 1)")
+  if needHash and not got.hasKey("hash"):
+    return failed("a note must say its hash")
+  result.value.hash = unhexText(got.getOrDefault("hash", ""))
   if needHash and result.value.hash.len != fullDigestBytes:
     result.err = "a note's hash is not a full hash"
     return
-  result.value.sig = got.value.getOrDefault("sig", "")
-  for key, value in got.value.pairs:
+  result.value.sig = got.getOrDefault("sig", "")
+  for key, value in got.pairs:
     if key != "sig":
       result.value.fields.add (key: key, value: value)
   result.value.fields = sortedFields(result.value.fields)

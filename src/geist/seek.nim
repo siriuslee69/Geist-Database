@@ -48,26 +48,23 @@ proc openSeek*(path: string,
   ## Cost is the index (32 B + 80 B per cluster) plus the schema block,
   ## regardless of how many rows the file holds.
   var
-    idx: Answer[GeistFile] =
-      default(Answer[GeistFile])
+    idx: GeistFile = default(GeistFile)
     at: int = -1
     sch: tuple[s: Schema, schemaBytes: int] = (default(Schema), 0)
-  idx = readIndex(path)
-  if not idx.ok:
-    return refuse[SeekHandle](idx.err)
-  at = idx.value.findIndex(role)
+  idx = readIndex(path).orReturn
+  at = idx.findIndex(role)
   if at < 0:
-    return refuse[SeekHandle]("no " & $role & " cluster in " & path)
+    return failed("no " & $role & " cluster in " & path)
   try:
-    sch = readSchemaOf(path, idx.value.index[at])
+    sch = readSchemaOf(path, idx.index[at])
   except IOError as exc:
     # A damaged schema block is an answer, like a missing cluster is.
-    return refuse[SeekHandle](exc.msg)
+    return failed(exc.msg)
   result.value.path = path
-  result.value.entry = idx.value.index[at]
+  result.value.entry = idx.index[at]
   result.value.schema = sch.s
   result.value.schemaBytes = sch.schemaBytes
-  result.value.generation = idx.value.header.generation
+  result.value.generation = idx.header.generation
   result.ok = true
 
 proc rowCount*(h: SeekHandle): uint32 {.role: parser, inline,

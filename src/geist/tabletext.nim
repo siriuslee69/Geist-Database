@@ -225,7 +225,7 @@ proc decodeEscaped(s: string): Answer[ByteSeq] {.
   ## `\u00HH` already turned into the character U+00HH -> the bytes.
   for r in s.runes:
     if int(r) > 0xFF:
-      return refuse[ByteSeq]("character U+" & toHex(int(r), 4) &
+      return failed("character U+" & toHex(int(r), 4) &
         " is not a byte; an escaped field holds only U+0000..U+00FF")
     result.value.add uint8(int(r))
   result.ok = true
@@ -237,11 +237,11 @@ proc decodeBinary*(s: string, form: BinaryForm): Answer[ByteSeq] {.
   if form == bfEscaped:
     return decodeEscaped(s)
   if s.len mod 2 != 0:
-    return refuse[ByteSeq]("hex text has an odd number of letters")
+    return failed("hex text has an odd number of letters")
   try:
     result = answer(stringToBytes(parseHexStr(s)))
   except ValueError:
-    result = refuse[ByteSeq]("not hex: '" & s & "'")
+    result = failed("not hex: '" & s & "'")
 
 proc numberLiteral(text: string): string {.role: helper, inline,
     tag: "db|formatting".} =
@@ -304,11 +304,9 @@ proc sealedLiteral(name, text: string, form: BinaryForm,
   ## name/text: the column and the cell's plain text (Def. 3).
   ## form/key: how to write the sealed bytes, and what seals them.
   var
-    blob: Answer[ByteSeq] = sealWithKey(key, stringToBytes(text),
-      stringToBytes(sealContext & name))
-  if not blob.ok:
-    return refuse[string]("sealing '" & name & "': " & blob.err)
-  result = answer(binaryLiteral(blob.value, form))
+    blob: ByteSeq = sealWithKey(key, stringToBytes(text),
+      stringToBytes(sealContext & name)).orReturn("sealing '" & name & "': ")
+  result = answer(binaryLiteral(blob, form))
 
 proc rowLiterals(s: Schema, A: openArray[uint8], style: TableTextStyle,
     key: Secret, store: SidecarStore): Answer[seq[string]] {.
@@ -328,7 +326,7 @@ proc rowLiterals(s: Schema, A: openArray[uint8], style: TableTextStyle,
                style.binary, key)
              else: answer(plainLiteral(s, j, text, style.binary))
     if not sealed.ok:
-      return refuse[seq[string]](sealed.err)
+      return failed(sealed.err)
     result.value.add sealed.value
     j = j + 1
   result.ok = true
@@ -467,7 +465,7 @@ proc literalGrid(s: Schema, R: openArray[Row], style: TableTextStyle,
   for r in R:
     line = rowLiterals(s, r.data, style, key, store)
     if not line.ok:
-      return refuse[seq[seq[string]]](line.err)
+      return failed(line.err)
     result.value.add line.value
   result.ok = true
 
@@ -503,13 +501,13 @@ proc tableText*(s: Schema, R: openArray[Row],
     grid: Answer[seq[seq[string]]] = answer[seq[seq[string]]](@[])
     refused: string = sealCheck(s, style, key)
   if refused.len > 0:
-    return refuse[string](refused)
+    return failed(refused)
   try:
     grid = literalGrid(s, R, style, key, store)
   except CatchableError as exc:
-    return refuse[string]("reading a row: " & exc.msg)
+    return failed("reading a row: " & exc.msg)
   if not grid.ok:
-    return refuse[string](grid.err)
+    return failed(grid.err)
   L = layoutOf(s, style, grid.value)
   result.value = if style.format == dfJson: renderJson(L, style.shape)
                 else: renderToml(L, style.shape)

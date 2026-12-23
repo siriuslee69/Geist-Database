@@ -99,7 +99,7 @@ proc snapshot*(S: var Session, message: string): Answer[Snapshot] {.role: orches
     tag: "appApi|backup|storageIo|write".} =
   ## S: the store; saved first when something waits. message: why, one line.
   var
-    saved: tuple[ok: bool, err: string] = (true, "")
+    saved: Outcome = (true, "")
     L: seq[Snapshot] = snapshots(S.baseDir)
     s: Snapshot = default(Snapshot)
     dir: string = ""
@@ -107,7 +107,7 @@ proc snapshot*(S: var Session, message: string): Answer[Snapshot] {.role: orches
   if S.dirty:
     saved = S.save()
   if not saved.ok:
-    return refuse[Snapshot]("cannot save before the snapshot: " & saved.err)
+    return failed("cannot save before the snapshot: " & saved.err)
   s.number = if L.len > 0: L[^1].number + 1 else: 1
   s.parent = if L.len > 0: L[^1].number else: 0
   s.atMs = getTime().toUnix() * 1000 + int64(getTime().nanosecond div 1_000_000)
@@ -122,14 +122,14 @@ proc snapshot*(S: var Session, message: string): Answer[Snapshot] {.role: orches
       copyFile(f, dir / extractFilename(f))
     s.dataHash = hexOf(blake3Hash(stringToBytes(readFile(S.dataPath())), 32))
   except CatchableError as e:
-    return refuse[Snapshot]("snapshot failed: " & e.msg)
+    return failed("snapshot failed: " & e.msg)
   log = if fileExists(S.baseDir / snapshotFolder / snapshotLog):
     readFile(S.baseDir / snapshotFolder / snapshotLog) else: ""
   log.add($s.number & "\t" & $s.parent & "\t" & $s.atMs & "\t" & s.dataHash & "\t" &
     s.message & "\n")
   saved = replaceDurable(S.baseDir / snapshotFolder / snapshotLog, log)
   if not saved.ok:
-    return refuse[Snapshot](saved.err)
+    return failed(saved.err)
   result = answer(s)
 
 proc openSnapshot*[T: object](baseDir, baseName: string, n: int,

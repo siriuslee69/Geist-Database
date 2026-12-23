@@ -23,6 +23,7 @@ import runePragmas
 import ./durable
 import ./keys
 import ./folder
+import protocols/containers/answer
 
 proc oldGeneration(name, baseName: string, keep: openArray[string]): bool {.
     role: parser, inline.} =
@@ -30,45 +31,37 @@ proc oldGeneration(name, baseName: string, keep: openArray[string]): bool {.
   result = name.startsWith(baseName & ".") and name notin keep and
     not name.endsWith(".tmp")
 
-proc copyOne(dir: string, A: openArray[string], baseDir: string): tuple[ok: bool,
-    err: string] {.role: dataWriter.} =
+proc copyOne(dir: string, A: openArray[string], baseDir: string): Outcome {.role: dataWriter.} =
   ## dir/A/baseDir: Def. 1-3 for one mirror folder.
   var
     names: seq[string] = @[]
     gone: seq[string] = @[]
-    written: tuple[ok: bool, err: string] = (true, "")
     data: string = ""
   for a in A:
     names.add(extractFilename(a))
     data = readFile(a)
-    written = writeDurable(dir / extractFilename(a), data.toOpenArrayByte(0,
-      data.len - 1))
-    if not written.ok:
-      return written
+    writeDurable(dir / extractFilename(a), data.toOpenArrayByte(0,
+      data.len - 1)).orReturn
   for f in folderFilesOf(baseDir, extractFilename(dir)):
     names.add(extractFilename(f))
-    written = replaceDurable(dir / extractFilename(f), readFile(f))
-    if not written.ok:
-      return written
-  written = replaceDurable(dir / manifestName, readFile(manifestPath(baseDir)))
-  if not written.ok:
-    return written
+    replaceDurable(dir / extractFilename(f), readFile(f)).orReturn
+  replaceDurable(dir / manifestName, readFile(manifestPath(baseDir))).orReturn
   for kind, path in walkDir(dir):
     if kind == pcFile and oldGeneration(extractFilename(path), extractFilename(dir), names):
       gone.add(path)
   for path in gone:
     removeFile(path)
-  result = (true, "")
+  result = succeeded()
 
 proc copyToMirrors*(M: openArray[string], baseDir, baseName: string,
-    A: openArray[string]): tuple[ok: bool, err: string] {.role: dataWriter,
+    A: openArray[string]): Outcome {.role: dataWriter,
     tag: "backup|storageIo|write".} =
   ## M: the mirror folders. baseDir/baseName: the store. A: its artifact set
   ## (data, and key and ledger when sealed), as `artifactSet` lists them.
   ## Every mirror is tried; the first failure is the answer.
   var
-    one: tuple[ok: bool, err: string] = (true, "")
-  result = (true, "")
+    one: Outcome = (true, "")
+  result = succeeded()
   for m in M:
     if not dirExists(m):
       one = (false, "mirror folder is not there (unplugged?): " & m)

@@ -35,7 +35,7 @@ proc keysDirOf*(o: Options): string {.role: parser, tag: "cli|config".} =
   result = if o.keysDir.len > 0: o.keysDir
            else: getConfigDir() / "geist" / "keys"
 
-proc mustDo(r: tuple[ok: bool, err: string]) {.role: helper, inline,
+proc mustDo(r: Outcome) {.role: helper, inline,
     tag: "cli|status".} =
   ## r: a result that ends the run when it failed.
   if not r.ok:

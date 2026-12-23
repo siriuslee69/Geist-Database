@@ -187,7 +187,7 @@ proc appDir*(h: GeistHome; app: string; instance: string = ""): string {.
     t = t & "." & instance.toLowerAscii()
   result = h.dbDir() / t
 
-proc ensureHome*(h: GeistHome): tuple[ok: bool, err: string] {.
+proc ensureHome*(h: GeistHome): Outcome {.
     role: dataWriter, tag: "lifecycle|storageIo".} =
   ## h: create the folder and its five fixed subdirectories.
   ##
@@ -202,9 +202,9 @@ proc ensureHome*(h: GeistHome): tuple[ok: bool, err: string] {.
     try:
       createDir(dirs[i])
     except CatchableError as exc:
-      return (false, dirs[i] & ": " & exc.msg)
+      return failed(dirs[i] & ": " & exc.msg)
     i = i + 1
-  result = (true, "")
+  result = succeeded()
 
 proc appNames*(h: GeistHome): seq[string] {.role: parser,
     tag: "status|storageIo".} =

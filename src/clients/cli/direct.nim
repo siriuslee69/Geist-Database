@@ -105,7 +105,7 @@ proc cmdInit*(o: Options) {.role: actor,
     parsed: Answer[Schema] =
       default(Answer[Schema])
     db: Session = default(Session)
-    written: tuple[ok: bool, err: string] = (false, "")
+    written: Outcome = (false, "")
   if o.schemaSpec.len == 0:
     fail("init needs --schema \"name:type,name:type\"")
   parsed = parseSchemaSpec(o.typeName, o.schemaSpec)
@@ -225,7 +225,7 @@ proc cmdTranspose*(o: Options) {.role: actor,
   var
     db: Session = default(Session)
     state: TransposeStatus = default(TransposeStatus)
-    built: tuple[ok: bool, err: string] = (false, "")
+    built: Outcome = (false, "")
   db = openDirect(o, forWriting = false)
   state = db.transposeState()
   echo "column copy:   ", describeTransposeState(state.state, state.live,
@@ -492,7 +492,7 @@ proc cmdRestore*(o: Options) {.role: actor,
   var
     db: Session = default(Session)
     paths: seq[string] = @[]
-    got: tuple[ok: bool, err: string] = (false, "")
+    got: Outcome = (false, "")
   db = openDirect(o, forWriting = true)
   paths = db.artifactSet()
   # Published as a new generation, like any other write: the current
@@ -517,7 +517,7 @@ proc cmdRekey*(o: Options) {.role: actor,
     due: seq[tuple[batchIndex: uint32, groupId: uint16]] = @[]
     fresh: KeyId = 0'u64
     i: int = 0
-    written: tuple[ok: bool, err: string] = (false, "")
+    written: Outcome = (false, "")
   db = openDirect(o, forWriting = true)
   if not db.encrypted:
     fail("this database is not encrypted; there is nothing to re-key")
@@ -554,7 +554,7 @@ proc cmdConvert*(o: Options) {.role: orchestrator,
   ## o: two file arguments; the format of each comes from its extension.
   ## Needs no database, no password and no peer.
   var
-    done: tuple[ok: bool, err: string] = (false, "")
+    done: Outcome = (false, "")
   if o.args.len != 2:
     fail("convert needs two files: geist convert in.json out.toml")
   done = convertFile(o.args[0], o.args[1])

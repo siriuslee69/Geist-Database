@@ -292,23 +292,23 @@ proc getFile(k: Keystore, name: string): KeyResult {.role: decryptor,
 ## ---------------------------- the api -------------------------------
 
 proc put*(S: var Keystore, name: string,
-    value: openArray[uint8]): tuple[ok: bool, err: string] {.
+    value: openArray[uint8]): Outcome {.
     role: dataWriter, tag: "appApi|cryptoBoundary|write".} =
   ## S/name/value: store one secret under one name, replacing any before.
   var
     err: string = checkName(name)
     rc: cint = 0
   if err.len > 0:
-    return (false, err)
+    return failed(err)
   if value.len == 0:
-    return (false, "refusing to store an empty secret for '" & name & "'")
+    return failed("refusing to store an empty secret for '" & name & "'")
   if value.len > maxSecretBytes:
-    return (false, "'" & name & "' is " & $value.len & " bytes; the limit " &
+    return failed("'" & name & "' is " & $value.len & " bytes; the limit " &
       "is " & $maxSecretBytes & ". A keystore holds keys, not data")
   case S.provider
   of kpMemory:
     S.held[name] = @value
-    result = (true, "")
+    result = succeeded()
   of kpFile:
     result = S.putFile(name, value)
   of kpAndroid:
@@ -319,7 +319,7 @@ proc put*(S: var Keystore, name: string,
         "the Android Keystore refused to store '" & name & "' (code " &
         $rc & ")"))
     else:
-      result = (false, "this build has no Android Keystore")
+      result = failed("this build has no Android Keystore")
 
 proc getAndroid(name: string): KeyResult {.role: dataFetcher,
     tag: "cryptoBoundary|read".} =
@@ -349,8 +349,7 @@ proc get*(s: Keystore, name: string): KeyResult {.role: dataFetcher,
   var
     err: string = checkName(name)
   if err.len > 0:
-    result.err = err
-    return
+    return failed(err)
   case s.provider
   of kpMemory:
     if not s.held.hasKey(name):
@@ -365,7 +364,7 @@ proc get*(s: Keystore, name: string): KeyResult {.role: dataFetcher,
   of kpAndroid:
     result = getAndroid(name)
 
-proc drop*(S: var Keystore, name: string): tuple[ok: bool, err: string] {.
+proc drop*(S: var Keystore, name: string): Outcome {.
     role: actor, tag: "appApi|cryptoBoundary|delete".} =
   ## S/name: forget one secret. Dropping something that is not there is a
   ## SUCCESS -- the caller asked for it to be gone and it is gone.
@@ -373,23 +372,23 @@ proc drop*(S: var Keystore, name: string): tuple[ok: bool, err: string] {.
     err: string = checkName(name)
     rc: cint = 0
   if err.len > 0:
-    return (false, err)
+    return failed(err)
   case S.provider
   of kpMemory:
     S.held.del(name)
-    result = (true, "")
+    result = succeeded()
   of kpFile:
     try:
       removeFile(S.pathFor(name))
-      result = (true, "")
+      result = succeeded()
     except CatchableError as exc:
-      result = (false, exc.msg)
+      result = failed(exc.msg)
   of kpAndroid:
     when defined(android):
       rc = geistAndroidDrop(name.cstring)
       result = (rc == 0, (if rc == 0: "" else: "code " & $rc))
     else:
-      result = (false, "this build has no Android Keystore")
+      result = failed("this build has no Android Keystore")
 
 proc status*(s: Keystore, name: string): KeyStatus {.role: parser,
     tag: "appApi|cryptoBoundary|status".} =

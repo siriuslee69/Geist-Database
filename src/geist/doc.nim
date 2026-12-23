@@ -376,38 +376,34 @@ proc convertDoc*(text: string, source, target: DocFormat): Answer[string] {.
   ## become. Returns the new text, or why it cannot be written in that
   ## format -- never a lossy version of it.
   var
-    parsed: Answer[JsonNode] = parseDoc(text,
-      source)
+    parsed: JsonNode = parseDoc(text,
+      source).orReturn("not valid " & formatName(source) & ": ")
     problem: string = ""
-  if not parsed.ok:
-    return refuse[string]("not valid " & formatName(source) & ": " & parsed.err)
-  if target == dfToml and parsed.value.kind != JObject:
-    return refuse[string]("a TOML document is a table, and this " &
+  if target == dfToml and parsed.kind != JObject:
+    return failed("a TOML document is a table, and this " &
       formatName(source) & " document is a list or a single value")
   if target == dfToml:
-    problem = tomlProblem(parsed.value, "")
+    problem = tomlProblem(parsed, "")
   if problem.len > 0:
-    return refuse[string](problem)
-  result = answer(renderDoc(parsed.value, target))
+    return failed(problem)
+  result = answer(renderDoc(parsed, target))
 
-proc convertFile*(source, target: string): tuple[ok: bool, err: string] {.
+proc convertFile*(source, target: string): Outcome {.
     role: orchestrator, tag: "appApi|config|storageIo".} =
   ## source/target: two paths; each one's format comes from its extension
   ## (`.json`, anything else is TOML). The target is written through a
   ## temporary file and a rename, so a failure never leaves half a file.
   var
     text: string = ""
-    converted: Answer[string] = default(Answer[string])
+    converted: string = ""
   try:
     if getFileSize(source) > maxDocBytes:
-      return (false, source & " is larger than " & $maxDocBytes & " bytes")
+      return failed(source & " is larger than " & $maxDocBytes & " bytes")
     text = readFile(source)
   except CatchableError as exc:
-    return (false, "cannot read " & source & ": " & exc.msg)
-  converted = convertDoc(text, formatOf(source), formatOf(target))
-  if not converted.ok:
-    return (false, source & ": " & converted.err)
-  result = replaceDurable(target, converted.value)
+    return failed("cannot read " & source & ": " & exc.msg)
+  converted = convertDoc(text, formatOf(source), formatOf(target)).orReturn(source & ": ")
+  result = replaceDurable(target, converted)
 
 proc toDocText*[T](x: T, f: DocFormat,
     style: DocStyle = defaultDocStyle()): string {.role: dataWriter,
@@ -527,7 +523,7 @@ proc readDoc*[T](path: string, fallback: T): tuple[value: T,
   collectUnknown(parsed.value, toNode(fallback), "", result.report)
 
 proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
-    keep: JsonNode = nil): tuple[ok: bool, err: string] {.role: dataWriter,
+    keep: JsonNode = nil): Outcome {.role: dataWriter,
     tag: "appApi|config|storageIo|write".} =
   ## path: where to write; the directory is created if it is missing.
   ## x: the object, every field of which becomes a line.
@@ -550,7 +546,7 @@ proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
       createDir(path.parentDir())
     result = replaceDurable(path, text)
   except CatchableError as exc:
-    result = (false, exc.msg)
+    result = failed(exc.msg)
 
 proc ensureDoc*[T](path: string, fallback: T,
     style: DocStyle = defaultDocStyle()): tuple[value: T, report: DocReport,
@@ -569,7 +565,7 @@ proc ensureDoc*[T](path: string, fallback: T,
   var
     t: tuple[value: T, node: JsonNode, report: DocReport] =
       (default(T), default(JsonNode), default(DocReport))
-    w: tuple[ok: bool, err: string] = (false, "")
+    w: Outcome = (false, "")
   t = readDoc(path, fallback)
   result.value = t.value
   result.report = t.report

@@ -92,7 +92,7 @@ proc cmdFolder*(o: Options) {.role: orchestrator, tag: "cli|storageIo|read|write
   var
     what: string = if o.args.len > 0: o.args[0] else: ""
     dir: string = if o.args.len > 1: o.args[1] else: o.path
-    adopted: tuple[ok: bool, err: string] = (false, "")
+    adopted: Outcome = (false, "")
   if dir.len == 0:
     fail("folder " & what & " needs a folder: folder " & what & " <dir>")
   case what
@@ -155,7 +155,7 @@ proc benchStorage(o: Options) {.role: orchestrator, tag: "cli|storageIo|read|wri
   var
     dir: string = if o.args.len > 1: o.args[1] else: ""
     got: SpeedResult = SpeedResult()
-    saved: tuple[ok: bool, err: string] = (false, "")
+    saved: Outcome = (false, "")
   if dir.len == 0:
     fail("storage bench needs a folder: storage bench <dir>")
   got = speedTestOf(dir, o.megabytes)

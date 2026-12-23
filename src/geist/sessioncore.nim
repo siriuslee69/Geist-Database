@@ -28,7 +28,7 @@ import protocols/containers/answer
 
 export sessionopen, sessionread
 
-proc save*(S: var Session): tuple[ok: bool, err: string] {.role: orchestrator,
+proc save*(S: var Session): Outcome {.role: orchestrator,
     tag: "appApi|db|orchestrator|storageIo|write".}
   ## Forward-declared: the write policy below has to be reachable from
   ## `put`, and it decides by calling this.
@@ -49,7 +49,7 @@ proc flushDue*(s: Session): bool {.role: parser,
       (s.config.writeEveryRows > 0'u32 and s.pendingRows >= s.config.writeEveryRows) or
       (s.config.writeEveryBytes > 0'u64 and s.pendingBytes >= s.config.writeEveryBytes))
 
-proc maybeFlush*(S: var Session): tuple[ok: bool, err: string] {.
+proc maybeFlush*(S: var Session): Outcome {.
     role: orchestrator, tag: "appApi|db|storageIo|write".} =
   ## S: session flushed if and only if `writeMode` says so.
   ##
@@ -58,7 +58,7 @@ proc maybeFlush*(S: var Session): tuple[ok: bool, err: string] {.
   ## flushes on its next write rather than on the second it came due. A
   ## caller that needs the wall-clock guarantee calls this on a tick.
   if not S.flushDue():
-    return (true, "")
+    return succeeded()
   result = S.save()
 
 proc writeRefusal*(s: Session): string {.role: helper,
@@ -133,13 +133,9 @@ proc put*[T: object](S: var Session, x: T): RowId {.role: orchestrator,
   ## Returns the row's ID, not its position. A position stops meaning the
   ## same row as soon as anything is replaced or removed; an id does not,
   ## which is what makes it the thing worth handing back.
-  var
-    written: tuple[ok: bool, err: string] = (false, "")
   result = S.nextRowId()
   discard S.appendPacked(S.packFor(x, result, 0'u64), result, 0'u64, ckAdded)
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
 
 proc put*[T: object](S: var Session, A: openArray[T]): seq[RowId] {.
     role: orchestrator, tag: "appApi|db|orchestrator|store|write", discardable.} =
@@ -151,15 +147,12 @@ proc put*[T: object](S: var Session, A: openArray[T]): seq[RowId] {.
   var
     i: int = 0
     id: RowId = 0'u64
-    written: tuple[ok: bool, err: string] = (false, "")
   while i < A.len:
     id = S.nextRowId()
     discard S.appendPacked(S.packFor(A[i], id, 0'u64), id, 0'u64, ckAdded)
     result.add id
     i = i + 1
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
 
 proc editFlags*(S: Session, id: RowId, removed: bool = false): uint64 {.role: parser,
     tag: "appApi|db|write".} =
@@ -185,16 +178,13 @@ proc set*[T: object](S: var Session, id: RowId, x: T): bool {.
   ## Replacing a deleted row revives it: the tombstone is just the previous
   ## version, and a later version supersedes it like any other.
   var
-    written: tuple[ok: bool, err: string] = (false, "")
     flags: uint64 = 0'u64
   S.requireIdentity()
   if S.live.positionOf(id) < 0:
     return false
   flags = S.editFlags(id)
   discard S.appendPacked(S.packFor(x, id, flags), id, flags, ckUpdated)
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
   result = true
 
 proc delete*(S: var Session, id: RowId): bool {.role: orchestrator,
@@ -212,7 +202,6 @@ proc delete*(S: var Session, id: RowId): bool {.role: orchestrator,
   ## mean "there was nothing here to remove", and appending a second
   ## tombstone would only grow the log.
   var
-    written: tuple[ok: bool, err: string] = (false, "")
     at: int = -1
     flags: uint64 = 0'u64
   S.requireIdentity()
@@ -225,9 +214,7 @@ proc delete*(S: var Session, id: RowId): bool {.role: orchestrator,
   discard S.appendPacked(
     tombstoneRow(S.entries.schema, id, flags, S.sidecarStore), id,
     flags, ckDeleted)
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
   result = true
 
 proc putRow*(S: var Session, r: Row): RowId {.role: dataWriter,
@@ -245,18 +232,13 @@ proc putRow*(S: var Session, r: Row): RowId {.role: dataWriter,
   ## so the only thing it must agree with is the schema it was packed
   ## against. `buildRow` in dynamic.nim produces exactly that.
   var
-    written: tuple[ok: bool, err: string] = (false, "")
     ident: tuple[id: RowId, flags: uint64] = (default(RowId), 0'u64)
-    shaped: tuple[ok: bool, err: string] = (false, "")
     kind: ChangeKind = ckAdded
   if S.readOnly:
     raise newException(IOError, S.writeRefusal())
   # Check the SHAPE before reading anything out of it. This is the boundary
   # a hand-built row and a row from a peer both cross.
-  shaped = validateRow(S.entries.schema, r.data)
-  if not shaped.ok:
-    raise newException(ValueError,
-      "this row does not fit the schema: " & shaped.err)
+  validateRow(S.entries.schema, r.data).orRaise(ValueError, "this row does not fit the schema: ")
   ident = S.entries.schema.identityOf(r.data)
   if S.hasIdentity() and ident.id == 0'u64:
     raise newException(ValueError,
@@ -272,9 +254,7 @@ proc putRow*(S: var Session, r: Row): RowId {.role: dataWriter,
     kind = ckDeleted
   result = ident.id
   discard S.appendPacked(r.data, ident.id, ident.flags, kind)
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
 
 proc nextIdFor*(S: var Session): RowId {.role: actor,
     tag: "appApi|db|write".} =
@@ -308,9 +288,9 @@ proc compact*(S: var Session, forgetDeletes: bool = false): Answer[uint32] {.
     at: uint32 = 0'u32
     before: uint32 = 0'u32
   if S.readOnly:
-    return refuse[uint32](S.writeRefusal())
+    return failed(S.writeRefusal())
   if not S.hasIdentity():
-    return refuse[uint32]("compaction needs row identity: without it every row is live and " &
+    return failed("compaction needs row identity: without it every row is live and " &
       "there is nothing superseded to reclaim")
   before = S.entries.rowCount
   keep = S.live.nextCounter
@@ -336,7 +316,7 @@ proc compact*(S: var Session, forgetDeletes: bool = false): Answer[uint32] {.
 
 
 proc publishGeneration(S: var Session, next: uint64,
-    staged: tuple[ok: bool, err: string]): tuple[ok: bool, err: string] {.
+    staged: Outcome): Outcome {.
     role: orchestrator, tag: "db|keyLifecycle|orchestrator|storageIo|write".} =
   ## S: session whose live generation is being replaced.
   ## next: the generation already written to disk under its own name.
@@ -353,7 +333,7 @@ proc publishGeneration(S: var Session, next: uint64,
   ## that point throws the staged generation away and leaves the live one
   ## exactly as it was.
   var
-    step: tuple[ok: bool, err: string] = (false, "")
+    step: Outcome = (false, "")
   if not staged.ok:
     discard retireGeneration(S.baseDir, S.baseName, next)
     return staged
@@ -372,7 +352,7 @@ proc publishGeneration(S: var Session, next: uint64,
   # Publishing is proof of life: a writer that saves regularly can never
   # look abandoned to a process wondering whether to break the lease.
   S.writeLease.refreshLease()
-  result = (true, "")
+  result = succeeded()
 
 proc transposeDue(S: Session): bool {.role: parser,
     tag: "db|status".} =
@@ -401,7 +381,7 @@ proc transposeDue(S: Session): bool {.role: parser,
     result = age >= int64(S.config.transposeEverySeconds)
 
 proc writeTransposedNow*(S: Session,
-    generation: uint64): tuple[ok: bool, err: string] {.role: orchestrator,
+    generation: uint64): Outcome {.role: orchestrator,
     tag: "db|storageIo|write".} =
   ## S/generation: build the column copy for one generation and drop the
   ## copies of every other. Old ones are not kept: nobody reads a stale
@@ -410,7 +390,7 @@ proc writeTransposedNow*(S: Session,
     S.entries, generation)
   if result.ok:
     retireTransposed(S.baseDir, S.baseName, generation)
-proc save*(S: var Session): tuple[ok: bool, err: string] =
+proc save*(S: var Session): Outcome =
   ## S: session published as a NEW generation, then rotated if the backup
   ## policy triggers. Backup takes the whole artifact set.
   ##
@@ -428,7 +408,7 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
   ## generation N keeps reading a complete N while N+1 is being built, and a
   ## crash at any point leaves N exactly as it was.
   var
-    written: tuple[ok: bool, err: string] = (false, "")
+    written: Outcome = (false, "")
     br: BackupResult = default(BackupResult)
     onDisk: ClusterBuild = default(ClusterBuild)
     metaDisk: ClusterBuild = default(ClusterBuild)
@@ -437,7 +417,7 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
     next: uint64 = 0'u64
     staging: Generation = default(Generation)
   if S.readOnly:
-    return (false, S.writeRefusal())
+    return failed(S.writeRefusal())
   next = S.generation + 1'u64
   staging = generationPaths(S.baseDir, S.baseName, next)
   # The allocator's position travels with the data, so a reopened database
@@ -487,7 +467,7 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
   br = runBackup(S.artifactSet(), S.backupStems(), S.backupPolicy,
     S.backupState)
   if br.err.len > 0:
-    return (false, br.err)
+    return failed(br.err)
   S.dirty = false
   S.pendingRows = 0'u32
   S.pendingBytes = 0'u64
@@ -495,7 +475,7 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
   written = copyToMirrors(S.config.mirrors, S.baseDir, S.baseName, S.artifactSet())
   S.mirrorError = written.err
   if not written.ok and S.config.mirrorRequired:
-    return (false, "saved here, but not to a mirror: " & written.err)
+    return failed("saved here, but not to a mirror: " & written.err)
   # The column copy is written AFTER the generation is published, and its
   # failure does not fail the save: the rows are on disk either way, and a
   # save reported as failed would send a caller looking for lost data
@@ -503,7 +483,7 @@ proc save*(S: var Session): tuple[ok: bool, err: string] =
   # which is a state the freshness check already has a name for.
   if S.transposeDue():
     discard S.writeTransposedNow(S.generation)
-  result = (true, "")
+  result = succeeded()
 
 proc checkpoint*(S: var Session, message: string = "checkpoint"): uint32 {.
     role: actor, tag: "appApi|db|stateController|sync|write", discardable.} =
@@ -511,7 +491,6 @@ proc checkpoint*(S: var Session, message: string = "checkpoint"): uint32 {.
   ## message: human-readable reason.
   var
     r: Record = default(Record)
-    written: tuple[ok: bool, err: string] = (false, "")
   if not S.config.keepHistory:
     raise newException(ValueError,
       S.config.name & " configuration disables history")
@@ -522,9 +501,7 @@ proc checkpoint*(S: var Session, message: string = "checkpoint"): uint32 {.
   result = S.journal.addRow(r)
   S.dirty = true
   S.noteChange(crJournal, result)
-  written = S.maybeFlush()
-  if not written.ok:
-    raise newException(IOError, written.err)
+  S.maybeFlush().orRaise(IOError)
 
 proc close*(S: var Session) {.role: actor,
     tag: "appApi|db|lifecycle|stateController|storageIo".} =
@@ -538,7 +515,7 @@ proc close*(S: var Session) {.role: actor,
   ## must still let the next process in, or one bad write locks the database
   ## until somebody deletes a file by hand.
   var
-    written: tuple[ok: bool, err: string] = (true, "")
+    written: Outcome = (true, "")
   try:
     if S.dirty and not S.readOnly and S.config.writeMode != wmVolatile:
       written = S.save()
@@ -551,8 +528,8 @@ proc close*(S: var Session) {.role: actor,
   S.journal = ClusterBuild()
   S.keySet = KeySet()
 
-proc restoreSlot*(S: var Session, slot: int): tuple[ok: bool,
-    err: string] {.role: orchestrator, tag: "appApi|backup|db|orchestrator|storageIo|write".} =
+proc restoreSlot*(S: var Session, slot: int): Outcome {.
+    role: orchestrator, tag: "appApi|backup|db|orchestrator|storageIo|write".} =
   ## S: session whose database is replaced by one of its backup slots.
   ## slot: 1 is the most recent copy.
   ##
@@ -572,14 +549,14 @@ proc restoreSlot*(S: var Session, slot: int): tuple[ok: bool,
     staging: Generation = default(Generation)
     dst: seq[string] = @[]
     i: int = 0
-    step: tuple[ok: bool, err: string] = (false, "")
+    step: Outcome = (false, "")
   if S.readOnly:
-    return (false, S.writeRefusal())
+    return failed(S.writeRefusal())
   stems = S.backupStems()
   src = restorePaths(stems, slot)
   while i < src.len:
     if not fileExists(src[i]):
-      return (false, "cannot restore: missing " & src[i])
+      return failed("cannot restore: missing " & src[i])
     i = i + 1
   next = S.generation + 1'u64
   staging = generationPaths(S.baseDir, S.baseName, next)
@@ -588,7 +565,7 @@ proc restoreSlot*(S: var Session, slot: int): tuple[ok: bool,
     dst.add staging.keyPath
     dst.add staging.ledgerPath
   if dst.len != src.len:
-    return (false, "backup slot " & $slot & " has " & $src.len &
+    return failed("backup slot " & $slot & " has " & $src.len &
       " artifacts but this database needs " & $dst.len)
   try:
     i = 0
@@ -603,5 +580,5 @@ proc restoreSlot*(S: var Session, slot: int): tuple[ok: bool,
   if not step.ok:
     return step
   S.dirty = false
-  result = (true, "")
+  result = succeeded()
 

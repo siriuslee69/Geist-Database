@@ -61,6 +61,7 @@ import ./row
 import ./store
 import ./keys
 import ./transposed
+import protocols/containers/answer
 
 export transposed
 
@@ -142,7 +143,7 @@ proc addDirectoryEntry(A: var ByteSeq, at: uint64, len: int, dense: bool,
   A.appendU32Le width
 
 proc writeTransposed*(path: string, C: ClusterBuild,
-    generation: uint64): tuple[ok: bool, err: string] {.role: dataWriter,
+    generation: uint64): Outcome {.role: dataWriter,
     tag: "db|storageIo|write".} =
   ## path: where the transposed copy is written.
   ## C: the ENTRY cluster, the only one that is ever transposed.
@@ -162,7 +163,7 @@ proc writeTransposed*(path: string, C: ClusterBuild,
     at: uint64 = 0'u64
     i: uint32 = 0'u32
   if s.slots.len == 0:
-    return (false, "a transposed file needs a schema")
+    return failed("a transposed file needs a schema")
   while i < C.rowCount:
     R.addRow(s, C.rowBytesAt(i), headerBytes)
     i = i + 1'u32
@@ -186,9 +187,9 @@ proc writeTransposed*(path: string, C: ClusterBuild,
     if path.parentDir().len > 0:
       createDir(path.parentDir())
     writeFile(path, blob)
-    result = (true, "")
+    result = succeeded()
   except CatchableError as exc:
-    result = (false, "could not write " & path & ": " & exc.msg)
+    result = failed("could not write " & path & ": " & exc.msg)
 
 ## ---------------------------- freshness -----------------------------
 

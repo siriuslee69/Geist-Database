@@ -127,10 +127,7 @@ proc folderFilesOf(dir: string): tuple[version, permissions: string] {.
 proc writeAtomic(path, text: string) {.role: dataWriter, tag: "storageIo|write".} =
   ## path/text: the file is written beside its name and renamed into place, so a
   ## crash leaves the old file or the new one, never half of each.
-  var
-    done: tuple[ok: bool, err: string] = replaceDurable(path, text)
-  if not done.ok:
-    raise newException(IOError, done.err)
+  replaceDurable(path, text).orRaise(IOError)
 
 proc parseFlag(value: string): tuple[ok: bool, allow: bool] {.role: parser.} =
   ## value: "allow" or "deny". Anything else is not a flag.
@@ -320,16 +317,16 @@ proc loadParams*(dir, name: string): ParamsLoad {.role: parser, tag: "storageIo|
   result.ok = true
 
 proc adoptFolder*(dir: string, policy: FolderPolicy = FolderPolicy(read: true,
-    write: true, sidecars: true)): tuple[ok: bool, err: string] {.role: dataWriter,
+    write: true, sidecars: true)): Outcome {.role: dataWriter,
     tag: "storageIo|write".} =
   ## dir/policy: give an existing folder its two files, so it can be used again.
   ## Refused when the folder already has files, because adopting must never
   ## replace a check that was made. The data is not opened here.
   if fileExists(dir / folderVersionName) or fileExists(dir / folderPermissionsName):
-    return (false, "the folder already has " & folderVersionName & " or " &
+    return failed("the folder already has " & folderVersionName & " or " &
       folderPermissionsName & "; nothing was changed")
   writeFolderFiles(dir, policy)
-  result = (true, "")
+  result = succeeded()
 
 proc describeFolder*(dir: string, asJson: bool): string {.role: helper,
     tag: "storageIo|read".} =
@@ -440,7 +437,7 @@ proc orderedPairs(text: string): seq[tuple[key, value: string]] {.role: parser,
       continue
     result.add (key: line[0 ..< at], value: line[at + 3 .. ^1])
 
-proc putFolderEntry(dir, key, value: string): tuple[ok: bool, err: string] {.
+proc putFolderEntry(dir, key, value: string): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## dir/key/value: set one line in the folder's version file, after the folder check.
   ## A new key is added at the end; an existing one is replaced in place.
@@ -451,7 +448,7 @@ proc putFolderEntry(dir, key, value: string): tuple[ok: bool, err: string] {.
     pairs: seq[tuple[key, value: string]] = @[]
     replaced: bool = false
   if not check.ok:
-    return (false, check.err)
+    return failed(check.err)
   if check.fresh:
     writeFolderFiles(dir, FolderPolicy(read: true, write: true, sidecars: true))
   pairs = orderedPairs(readFile(files.version))
@@ -462,18 +459,18 @@ proc putFolderEntry(dir, key, value: string): tuple[ok: bool, err: string] {.
   if not replaced:
     pairs.add (key: key, value: value)
   writeAtomic(files.version, renderFile(pairs))
-  result = (true, "")
+  result = succeeded()
 
-proc setFolderVersion*(dir, name: string, version: int): tuple[ok: bool,
-    err: string] {.role: dataWriter, tag: "storageIo|write".} =
+proc setFolderVersion*(dir, name: string, version: int): Outcome {.
+    role: dataWriter, tag: "storageIo|write".} =
   ## dir/name/version: record that the folder holds data of program `name` at this
   ## version. Geist's own format is not changed. A program uses its own name, such as
   ## "nebel". Refused when the folder fails the check, or the name is not a plain word.
   if not validEntryName(name):
-    return (false, "a version name is lower case letters, digits, - or _: '" & name &
+    return failed("a version name is lower case letters, digits, - or _: '" & name &
       "'")
   if version < 0:
-    return (false, "a version is not negative")
+    return failed("a version is not negative")
   result = putFolderEntry(dir, versionPrefix & name, $version)
 
 proc folderVersionOf*(dir, name: string): Answer[int] {.
@@ -484,8 +481,7 @@ proc folderVersionOf*(dir, name: string): Answer[int] {.
   var
     check: FolderCheck = checkFolder(dir, forWrite = false)
   if not check.ok:
-    result.err = check.err
-    return
+    return failed(check.err)
   if check.entries.hasKey(versionPrefix & name):
     try:
       result.value = parseInt(check.entries[versionPrefix & name])
@@ -494,15 +490,15 @@ proc folderVersionOf*(dir, name: string): Answer[int] {.
       return
   result.ok = true
 
-proc setFolderMeta*(dir, key, value: string): tuple[ok: bool, err: string] {.
+proc setFolderMeta*(dir, key, value: string): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## dir/key/value: keep a value with the folder (a note of who made it, for one). The
   ## value is one line of text. Refused like setFolderVersion.
   if not validEntryName(key):
-    return (false, "a metadata key is lower case letters, digits, - or _: '" & key &
+    return failed("a metadata key is lower case letters, digits, - or _: '" & key &
       "'")
   if value.contains('\n') or value.contains('\r'):
-    return (false, "a metadata value is one line of text")
+    return failed("a metadata value is one line of text")
   result = putFolderEntry(dir, metaPrefix & key, value)
 
 proc folderMetaOf*(dir, key: string): tuple[ok: bool, found: bool, value: string,

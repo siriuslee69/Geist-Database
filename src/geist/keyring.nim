@@ -140,26 +140,26 @@ proc openKeyrings*(root: string, c: GeistConfig = secureAppConfig()): Keyrings {
   for n in names:
     result.rings.add Ring(name: n)
 
-proc unlock*(K: var Keyrings, name, password: string): tuple[ok: bool,
-    err: string] {.role: decryptor, tag: "appApi|cryptoBoundary|keyring|read".} =
+proc unlock*(K: var Keyrings, name, password: string): Outcome {.
+    role: decryptor, tag: "appApi|cryptoBoundary|keyring|read".} =
   ## K/name: the ring to open. Already open is fine and changes nothing.
   ## password: that ring's own password. A wrong one leaves it locked and
   ## says so; it never creates a fresh, empty ring in its place.
   var
     i: int = K.ringIndex(name)
   if i < 0:
-    return (false, "no ring called " & name)
+    return failed("no ring called " & name)
   if K.rings[i].open:
-    return (true, "")
+    return succeeded()
   if not fileExists(K.root / name / manifestName):
-    return (false, "ring " & name & " has no data: the set is damaged")
+    return failed("ring " & name & " has no data: the set is damaged")
   try:
     K.rings[i].session = openSession[RingRow](K.root / name, "main", K.config, password)
   except IOError, ValueError:
-    return (false, "ring " & name & ": " & getCurrentExceptionMsg())
+    return failed("ring " & name & ": " & getCurrentExceptionMsg())
   K.rings[i].open = true
   K.rings[i].dirty = false
-  result = (true, "")
+  result = succeeded()
 
 proc createKeyrings*(root: string, names, passwords: openArray[string],
     c: GeistConfig = secureAppConfig()): Keyrings {.role: orchestrator,
@@ -170,7 +170,6 @@ proc createKeyrings*(root: string, names, passwords: openArray[string],
   ## wrong password is told apart from "never created". All end UNLOCKED.
   var
     i: int = 0
-    saved: tuple[ok: bool, err: string] = (false, "")
   if names.len == 0 or names.len != passwords.len:
     raise newException(ValueError, "one password per ring is required")
   if ringNames(root).len > 0:
@@ -185,9 +184,7 @@ proc createKeyrings*(root: string, names, passwords: openArray[string],
       raise newException(ValueError, "ring " & names[i] & " needs a password")
     result.rings.add Ring(name: names[i], open: true,
       session: openSession[RingRow](root / names[i], "main", c, passwords[i]))
-    saved = result.rings[i].session.save()
-    if not saved.ok:
-      raise newException(IOError, saved.err)
+    result.rings[i].session.save().orRaise(IOError)
     i = i + 1
   # The list is written LAST: a set whose creation failed half way has no
   # list, so it is never mistaken for a usable one.
@@ -304,7 +301,7 @@ proc sealedRow*(K: Keyrings, name, rowKey: string): seq[uint8] {.role: dataFetch
     return @[]
   result = C.rows[int(C.rowOffsets[pos]) ..< int(C.rowOffsets[pos + 1])]
 
-proc saveRing(K: var Keyrings, i: int): tuple[ok: bool, err: string] {.
+proc saveRing(K: var Keyrings, i: int): Outcome {.
     role: dataWriter, tag: "keyring|storageIo|write".} =
   ## K/i: one changed ring onto the disk, compacted first when its old versions
   ## outnumber its live rows, so edits do not grow the file without end.
@@ -312,17 +309,17 @@ proc saveRing(K: var Keyrings, i: int): tuple[ok: bool, err: string] {.
     discard K.rings[i].session.compact(forgetDeletes = true)
   result = K.rings[i].session.save()
   if not result.ok:
-    return (false, "ring " & K.rings[i].name & ": " & result.err)
+    return failed("ring " & K.rings[i].name & ": " & result.err)
   K.writeRowMap(i)
   K.rings[i].dirty = false
 
-proc save*(K: var Keyrings): tuple[ok: bool, err: string] {.role: orchestrator,
+proc save*(K: var Keyrings): Outcome {.role: orchestrator,
     tag: "appApi|keyring|storageIo|write".} =
   ## K: writes every unlocked ring that changed, and only those. It stops at
   ## the first ring that cannot be written, and says which.
   var
     i: int = 0
-  result = (true, "")
+  result = succeeded()
   while i < K.rings.len and result.ok:
     if K.rings[i].open and K.rings[i].dirty:
       result = K.saveRing(i)

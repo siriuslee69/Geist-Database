@@ -117,23 +117,21 @@ proc openShelf*(root: string, rules: openArray[BoxRule],
   ## atRest: Def. 1, nil for none. maxOpen: how many boxes stay in memory.
   ## Refused when another program holds this folder.
   var
-    got: Answer[Lease] = default(Answer[Lease])
+    got: Lease = default(Lease)
     S: BoxShelf = nil
   try:
     createDir(root)
-    got = acquireLease(root)
-    if not got.ok:
-      return refuse[BoxShelf](got.err)
+    got = acquireLease(root).orReturn
     S = BoxShelf(root: root, rules: @rules, limits: limits, atRest: atRest,
-      lease: got.value, maxOpen: max(1, maxOpen),
+      lease: got, maxOpen: max(1, maxOpen),
       open: initTable[string, BoxFile](), usage: initTable[string, BoxUsage](),
       counters: initTable[string, uint64]())
     S.scanUsage()
     result = answer(S)
   except CatchableError as e:
-    result = refuse[BoxShelf](e.msg)
+    result = failed(e.msg)
 
-proc commitBox*(S: BoxShelf, B: BoxFile): tuple[ok: bool, err: string] {.
+proc commitBox*(S: BoxShelf, B: BoxFile): Outcome {.
     role: dataWriter, tag: "boxes|storageIo|write".} =
   ## S/B: the writes of this box on the disk; only then are replaced files
   ## removed, and only then is a mostly dead log rewritten. A rewrite that fails
@@ -156,7 +154,7 @@ proc closeOne(S: BoxShelf, name: string) {.role: actor.} =
   ## S/name: one open box written out and closed.
   var
     B: BoxFile = S.open[name]
-    done: tuple[ok: bool, err: string] = S.commitBox(B)
+    done: Outcome = S.commitBox(B)
   if not done.ok:
     noteBoxDamage(name & ": " & done.err)
   closeBoxFile(B)
@@ -190,7 +188,7 @@ proc boxOf*(S: BoxShelf, kind, id: string): tuple[found: bool, box: BoxFile] {.
   var
     name: string = boxName(kind, id)
     B: BoxFile = nil
-    opened: tuple[ok: bool, err: string] = (false, "")
+    opened: Outcome = (false, "")
   if S.open.hasKey(name):
     S.tick = S.tick + 1'u64
     S.open[name].useTick = S.tick
@@ -205,19 +203,15 @@ proc boxOf*(S: BoxShelf, kind, id: string): tuple[found: bool, box: BoxFile] {.
   S.rememberBox(name, B)
   result = (true, B)
 
-proc flushShelf*(S: BoxShelf): tuple[ok: bool, err: string] {.role: orchestrator,
+proc flushShelf*(S: BoxShelf): Outcome {.role: orchestrator,
     tag: "boxes|appApi|storageIo|write".} =
   ## S: every pending write on the disk. Stops at the first box that fails, and
   ## says so: the caller must not report those writes as done.
-  var
-    done: tuple[ok: bool, err: string] = (true, "")
-  result = (true, "")
+  result = succeeded()
   for name, B in S.open.pairs:
     if not B.dirty and B.drop.len == 0:
       continue
-    done = S.commitBox(B)
-    if not done.ok:
-      return (false, name & ": " & done.err)
+    S.commitBox(B).orReturn(name & ": ")
 
 proc closeShelf*(S: BoxShelf) {.role: orchestrator, tag: "boxes|appApi|storageIo".} =
   ## S: everything written out, every box closed, the lease given back.

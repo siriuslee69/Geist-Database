@@ -155,22 +155,22 @@ proc readTransposed(path: string): Answer[TransposedFile] {.
     e: ColumnRegion = default(ColumnRegion)
     so: int = 0
   if not fileExists(path):
-    return refuse[TransposedFile]("no transposed file at " & path)
+    return failed("no transposed file at " & path)
   try:
     size = getFileSize(path)
   except CatchableError as exc:
-    return refuse[TransposedFile](exc.msg)
+    return failed(exc.msg)
   if size < 31:
-    return refuse[TransposedFile](path & " is too short to be a " &
+    return failed(path & " is too short to be a " &
       "transposed file")
   head = readAt(path, 0'u64, 31)
   while o < transposedMagic.len:
     if head[o] != uint8(transposedMagic[o]):
-      return refuse[TransposedFile](path & " is not a transposed file")
+      return failed(path & " is not a transposed file")
     o = o + 1
   o = 5
   if head.readU16Le(o) != transposedVersion:
-    return refuse[TransposedFile](path & " is a transposed file of version " & $head.readU16Le(o) &
+    return failed(path & " is a transposed file of version " & $head.readU16Le(o) &
       "; this build writes version " & $transposedVersion)
   o = o + 2
   result.value.path = path
@@ -179,17 +179,17 @@ proc readTransposed(path: string): Answer[TransposedFile] {.
   result.value.headerBytes = head.readU32Le(o); o = o + 4
   n = int(head.readU32Le(o)); o = o + 4
   if n <= 0 or n > 4096:
-    return refuse[TransposedFile](path & " declares " & $n & " columns, which cannot be right")
+    return failed(path & " declares " & $n & " columns, which cannot be right")
   head = readAt(path, uint64(o), 4)
   schemaLen = int(head.readU32Le(0))
   if schemaLen <= 0 or int64(o) + 4 + int64(schemaLen) > size:
-    return refuse[TransposedFile](path & " has a truncated schema")
+    return failed(path & " has a truncated schema")
   head = readAt(path, uint64(o + 4), schemaLen)
   result.value.schema = schemaFrom(head, so, path)
   o = o + 4 + schemaLen
   head = readAt(path, uint64(o), (n + 1) * directoryEntryBytes)
   if head.len < (n + 1) * directoryEntryBytes:
-    return refuse[TransposedFile](path & " has a truncated directory")
+    return failed(path & " has a truncated directory")
   so = 0
   while j <= n:
     e = ColumnRegion()
@@ -198,14 +198,14 @@ proc readTransposed(path: string): Answer[TransposedFile] {.
     e.dense = head[so] != 0'u8; so = so + 1
     e.width = head.readU32Le(so); so = so + 4
     if e.at + e.len > uint64(size):
-      return refuse[TransposedFile](path & " points past its own end; rebuild it")
+      return failed(path & " points past its own end; rebuild it")
     if j == 0:
       result.value.header = e
     else:
       result.value.columns.add e
     j = j + 1
   if result.value.schema.slots.len != n:
-    return refuse[TransposedFile](path & " has " & $n & " columns and a schema of " &
+    return failed(path & " has " & $n & " columns and a schema of " &
       $result.value.schema.slots.len)
   result.ok = true
 
@@ -221,7 +221,7 @@ proc openTransposed*(path: string): Answer[TransposedFile] {.
   try:
     result = readTransposed(path)
   except IOError as exc:
-    result = refuse[TransposedFile](exc.msg)
+    result = failed(exc.msg)
 
 proc valueSpan*(t: TransposedFile, slot: int,
     i: uint32): tuple[at: uint64, len: int] {.role: parser,
@@ -357,7 +357,7 @@ proc wantedBytes(t: TransposedFile, field, value: string,
       buildRow(t.schema, pairs)
     span: tuple[at, len: int] = (0, 0)
   if not probe.ok:
-    return refuse[ByteSeq](probe.err)
+    return failed(probe.err)
   span = columnSpan(t.schema, probe.value,
     fieldOffsets(t.schema, probe.value), slot)
   result = answer[ByteSeq](probe.value[span.at ..< span.at + span.len])

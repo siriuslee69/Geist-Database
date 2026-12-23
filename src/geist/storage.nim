@@ -71,8 +71,7 @@ proc freeSpaceOf*(path: string): FreeSpace {.role: parser, tag: "storageIo|read"
     var
       st: Statvfs = default(Statvfs)
     if statvfs(path.cstring, st) != 0:
-      result.err = "cannot read the free space of " & path
-      return
+      return failed("cannot read the free space of " & path)
     result.free = uint64(st.f_bavail) * uint64(st.f_frsize)
     result.total = uint64(st.f_blocks) * uint64(st.f_frsize)
     result.ok = true
@@ -134,7 +133,7 @@ proc speedTestOf*(path: string, sizeMb: int = 16): SpeedResult {.role: orchestra
   finally:
     discard tryRemoveFile(tmp)
 
-proc recordSpeed*(path: string, r: SpeedResult): tuple[ok: bool, err: string] {.
+proc recordSpeed*(path: string, r: SpeedResult): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =
   ## path/r: keep the result of a speed test in the storage path (Def. 3), so the
   ## speed policy of later runs can use it. Refused for a failed test, or when the
@@ -143,9 +142,9 @@ proc recordSpeed*(path: string, r: SpeedResult): tuple[ok: bool, err: string] {.
     pairs: seq[tuple[key, value: string]] = @[]
     file: string = path / speedFileName
   if not r.ok:
-    return (false, "a failed speed test is not recorded: " & r.err)
+    return failed("a failed speed test is not recorded: " & r.err)
   if not dirExists(path):
-    return (false, "no folder at " & path & ", so its speed is not recorded")
+    return failed("no folder at " & path & ", so its speed is not recorded")
   pairs = @[("geist-speed", "1"), ("writeMBs", $r.writeMBs),
     ("readMBs", $r.readMBs), ("sizeMb", $r.sizeMb)]
   result = replaceDurable(file, renderFile(pairs))

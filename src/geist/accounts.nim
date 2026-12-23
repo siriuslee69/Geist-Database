@@ -147,11 +147,7 @@ proc rowJson(R: AccountRow): string {.role: dataWriter.} =
 
 proc credentialOf(s: string): Credential {.role: sanitizer.} =
   ## s: one record as hex. Raises when damaged.
-  var
-    got: Answer[Credential] = decodeCredential(unhexText(s))
-  if not got.ok:
-    raise newException(ValueError, got.err)
-  result = got.value
+  result = decodeCredential(unhexText(s)).orRaise(ValueError)
 
 proc oldRow(n: JsonNode): bool {.role: parser, inline.} =
   ## n: a row; true for a form of Def. 3.
@@ -185,13 +181,10 @@ proc loadDecoySecret(dir: string): ByteSeq {.role: dataFetcher.} =
   ## dir: the secret of Def. 1, made once.
   var
     path: string = dir / decoyFile
-    done: tuple[ok: bool, err: string] = (false, "")
   if fileExists(path):
     return cast[ByteSeq](readFile(path))
   result = urandom(fullDigestBytes)
-  done = replaceDurable(path, result, private = true)
-  if not done.ok:
-    raise newException(IOError, done.err)
+  replaceDurable(path, result, private = true).orRaise(IOError)
 
 proc replayRows(A: Accounts): seq[string] {.role: truthBuilder.} =
   ## A: every row read back from the log. Gives the names of Def. 3 rows.
@@ -217,7 +210,7 @@ proc accountsRule(): BoxRule {.role: configurator.} =
   result.maxItems = high(int)
   result.maxItemBytes = 64 * 1024
 
-proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): tuple[ok: bool, err: string] {.
+proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): Outcome {.
     role: dataWriter, tag: "accounts|storageIo|write".} =
   ## A/R/nowMs: the newest state of one account, durably.
   var
@@ -229,7 +222,7 @@ proc saveRow(A: Accounts, R: AccountRow, nowMs: uint64): tuple[ok: bool, err: st
     if result.ok:
       A.remember(R)
   except CatchableError as e:
-    result = (false, e.msg)
+    result = failed(e.msg)
 
 proc loadRows(A: Accounts): tuple[err: string, old: seq[string]] {.role: truthBuilder.} =
   ## A: every map rebuilt from the log. old: the names of Def. 3 rows.
@@ -254,28 +247,26 @@ proc openAccounts*(dir: string, atRest: BoxKey = nil): Answer[Accounts] {.
     tag: "accounts|appApi|storageIo".} =
   ## dir: the folder. atRest: seals the rows, nil for none. One program at a time.
   var
-    got: Answer[BoxShelf] = default(Answer[BoxShelf])
+    got: BoxShelf = default(BoxShelf)
     A: Accounts = nil
     why: string = ""
     loaded: tuple[err: string, old: seq[string]] = ("", @[])
   try:
-    got = openShelf(dir, [accountsRule()], atRest = atRest)
-    if not got.ok:
-      return refuse[Accounts](got.err)
-    A = Accounts(shelf: got.value, decoySecret: loadDecoySecret(dir))
+    got = openShelf(dir, [accountsRule()], atRest = atRest).orReturn
+    A = Accounts(shelf: got, decoySecret: loadDecoySecret(dir))
     A.decoyLogin = passwordCredential("decoy", A.decoySecret)
-    if not got.value.boxOf(accountsKind, accountsId).found:
-      discard got.value.createBox(accountsKind, accountsId, "system")
+    if not got.boxOf(accountsKind, accountsId).found:
+      discard got.createBox(accountsKind, accountsId, "system")
     loaded = A.loadRows()
     if loaded.err.len > 0:
-      return refuse[Accounts](loaded.err)
+      return failed(loaded.err)
     for name in loaded.old:
       why = A.saveRow(A.byName[name], uint64(epochTime() * 1000)).err
       if why.len > 0:
-        return refuse[Accounts]("cannot rewrite an old account row: " & why)
+        return failed("cannot rewrite an old account row: " & why)
     result = answer(A)
   except CatchableError as e:
-    result = refuse[Accounts](e.msg)
+    result = failed(e.msg)
 
 proc closeAccounts*(A: Accounts) {.role: actor, tag: "accounts|appApi|storageIo".} =
   ## A: the log closed, the lease given back.
@@ -309,9 +300,9 @@ proc newRow(A: Accounts, name: string, nowMs: uint64): Answer[AccountRow] {.
     role: sanitizer.} =
   ## A/name/nowMs: a fresh row with a free, valid name.
   if not validAccountName(name):
-    return refuse[AccountRow]("a name is 1 to 64 of a-z, 0-9, - _ .")
+    return failed("a name is 1 to 64 of a-z, 0-9, - _ .")
   if A.byName.hasKey(name):
-    return refuse[AccountRow]("that name is taken")
+    return failed("that name is taken")
   result = answer(AccountRow(id: hexOf(urandom(accountIdBytes)), name: name,
     createdMs: nowMs))
 
@@ -322,17 +313,14 @@ proc createAccount*(A: Accounts, name: string, authHash, settings,
   ## nowMs: the clock. Gives its id.
   var
     R: Answer[AccountRow] = A.newRow(name, nowMs)
-    done: tuple[ok: bool, err: string] = (false, "")
   if authHash.len != fullDigestBytes:
-    return refuse[string]("an account needs a login hash")
+    return failed("an account needs a login hash")
   if not R.ok:
-    return refuse[string](R.err)
+    return failed(R.err)
   R.value.setPassword(authHash)
   R.value.settings = @settings
   R.value.sealedMaster = @sealedMaster
-  done = A.saveRow(R.value, nowMs)
-  if not done.ok:
-    return refuse[string](done.err)
+  A.saveRow(R.value, nowMs).orReturn
   result = answer(R.value.id)
 
 proc createMachineAccount*(A: Accounts, name: string, keys: Credential,
@@ -342,16 +330,13 @@ proc createMachineAccount*(A: Accounts, name: string, keys: Credential,
   ## (Mani's `keysCredential`), the only way in. Gives its id.
   var
     R: Answer[AccountRow] = A.newRow(name, nowMs)
-    done: tuple[ok: bool, err: string] = (false, "")
   if keys.kind != ckKeys or keys.keys.len == 0:
-    return refuse[string]("a machine account needs pass keys")
+    return failed("a machine account needs pass keys")
   if not R.ok:
-    return refuse[string](R.err)
+    return failed(R.err)
   R.value.machine = true
   R.value.records = @[keys]
-  done = A.saveRow(R.value, nowMs)
-  if not done.ok:
-    return refuse[string](done.err)
+  A.saveRow(R.value, nowMs).orReturn
   result = answer(R.value.id)
 
 proc checkAccountLogin*(A: Accounts, name: string, authHash: openArray[uint8]): AccountLogin {.

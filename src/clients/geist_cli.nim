@@ -40,6 +40,7 @@ import ./cli/direct
 import ./cli/keys
 import ./cli/tables
 import ./cli/sidecars
+import protocols/containers/answer
 
 export common
 export cli_words
@@ -92,7 +93,7 @@ proc dispatchCli(argv: seq[string]): int {.role: metaOrchestrator,
   ## argv: command line without the executable name.
   var
     o: Options = parseOptions(argv)
-    defaults: tuple[ok: bool, err: string] = (false, "")
+    defaults: Outcome = (false, "")
     at: int = -1
   if o.command.len == 0 or o.command == "help":
     echo usageText

@@ -261,55 +261,55 @@ proc normalizeGeistConfig*(c: GeistConfig): GeistConfig {.role: configurator,
   if result.treeHashBytes == 0'u8:
     result.treeHashBytes = uint8(fullDigestBytes)
 
-proc validateGeistConfig*(c: GeistConfig): tuple[ok: bool, err: string] {.
+proc validateGeistConfig*(c: GeistConfig): Outcome {.
     role: sanitizer, tag: "appApi|config|db|read".} =
   ## c: configuration checked at the public API boundary.
   var
     n: GeistConfig = default(GeistConfig)
   n = normalizeGeistConfig(c)
   if n.batchRows == 1'u32 and n.cipher != ckNone:
-    return (false, "batchRows = 1 is field-level encryption: it costs about " &
+    return failed("batchRows = 1 is field-level encryption: it costs about " &
       "145 MiB of ledger per million rows on four column groups. Set it " &
       "explicitly above 1, or disable encryption.")
   if n.backup.enabled and n.backup.copies == 0'u8:
-    return (false, "backup is enabled but keeps zero copies")
+    return failed("backup is enabled but keeps zero copies")
   # Volatile means the data is never written unless a caller asks. A backup
   # policy is a promise to write it on a schedule, so holding both is a
   # contradiction that would otherwise be discovered as "my volatile
   # database left files behind".
   if n.writeMode == wmVolatile and n.backup.enabled:
-    return (false, "writeMode = wmVolatile never persists on its own, but " &
+    return failed("writeMode = wmVolatile never persists on its own, but " &
       "backups are enabled; disable one of the two")
   if n.writeMode == wmVolatile and n.keepHistory:
-    return (false, "writeMode = wmVolatile discards on close, so a journal " &
+    return failed("writeMode = wmVolatile discards on close, so a journal " &
       "of checkpoints would be discarded with it; set keepHistory = false")
   if n.cipher == ckNone and n.columnGroups.len > 0:
-    return (false, "column groups are configured but no cipher is selected")
+    return failed("column groups are configured but no cipher is selected")
   # A transposed copy is plaintext columns beside a sealed file, which is
   # not a smaller leak than the file itself -- it is the same values with
   # the grouping made obvious. Refusing is the only honest answer until
   # the copy can be sealed with the batch geometry the store uses.
   if n.transpose != tmNone and n.cipher != ckNone:
-    return (false, "transpose keeps a plaintext column copy beside the " &
+    return failed("transpose keeps a plaintext column copy beside the " &
       "store, so it cannot be combined with encryption at rest. Use " &
       "transpose = tmNone with a sealed preset, or an unsealed preset " &
       "for the search copy.")
   if n.transpose == tmInterval and n.transposeEverySeconds == 0'u32:
-    return (false, "transpose = tmInterval needs transposeEverySeconds; " &
+    return failed("transpose = tmInterval needs transposeEverySeconds; " &
       "zero would rebuild the column copy on every save, which is tmOnSave")
   if not validDigestBytes(int(n.contentHashBytes)):
-    return (false, "contentHashBytes must be " & $shortDigestBytes & " or " &
+    return failed("contentHashBytes must be " & $shortDigestBytes & " or " &
       $fullDigestBytes & ", got " & $n.contentHashBytes)
   if not validDigestBytes(int(n.treeHashBytes)):
-    return (false, "treeHashBytes must be " & $shortDigestBytes & " or " &
+    return failed("treeHashBytes must be " & $shortDigestBytes & " or " &
       $fullDigestBytes & ", got " & $n.treeHashBytes)
   # Merkle leaves and journal links must resist collisions, not merely
   # second preimages: a 16-byte tree digest puts a birthday attack at 2^64.
   if int(n.treeHashBytes) != fullDigestBytes:
-    return (false, "treeHashBytes must be " & $fullDigestBytes &
+    return failed("treeHashBytes must be " & $fullDigestBytes &
       ": a Merkle tree needs collision resistance, and 16 bytes puts that " &
       "at 2^64")
-  result = (true, "")
+  result = succeeded()
 
 proc appConfig*(): GeistConfig {.role: configurator,
     tag: "appApi|config|db".} =
@@ -708,7 +708,7 @@ proc widthOf(p: ColumnPolicy): Answer[uint32] {.
     result = answer[uint32]((if p.width == 0'u32: defaultFixedWidth else: p.width))
   of colCapped:
     if p.width < minCappedWidth:
-      return refuse[uint32]("column '" & p.field & "' is capped at " &
+      return failed("column '" & p.field & "' is capped at " &
         $p.width & " B but a reference needs " & $minCappedWidth &
         " B; widen it or use colVariable")
     result = answer(p.width)

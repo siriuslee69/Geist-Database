@@ -418,7 +418,7 @@ template writing*(o: Options, db, body: untyped) {.role: orchestrator.} =
   ## saved, so nothing is half-written.
   var
     db {.inject.}: Session = openDirect(o, forWriting = true)
-    saved: tuple[ok: bool, err: string] = (false, "")
+    saved: Outcome = (false, "")
   body
   saved = db.save()
   if not saved.ok:

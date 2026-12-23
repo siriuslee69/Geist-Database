@@ -124,16 +124,16 @@ proc findKey*(f: KeyFolder, nameOrNumber: string): Answer[KeyEntry] {.
   if nameOrNumber.len > 0 and nameOrNumber.allCharsInSet(Digits):
     n = parseInt(nameOrNumber)
     if n < 1 or n > L.len:
-      return refuse[KeyEntry]("there is no key number " & nameOrNumber)
+      return failed("there is no key number " & nameOrNumber)
     return answer[KeyEntry](L[n - 1])
   for e in L:
     if e.name == nameOrNumber:
       result.value = e
       hits = hits + 1
   if hits == 0:
-    return refuse[KeyEntry]("no key called '" & nameOrNumber & "'")
+    return failed("no key called '" & nameOrNumber & "'")
   if hits > 1:
-    return refuse[KeyEntry]("'" & nameOrNumber & "' names more than " &
+    return failed("'" & nameOrNumber & "' names more than " &
       "one key; use its number from `geist keys list`")
   result.ok = true
 
@@ -152,39 +152,37 @@ proc taken*(f: KeyFolder, name: string, k: KeyKind): string {.role: sanitizer,
     return "a password is needed: the key is sealed with it"
   result = ""
 
-proc newSymmetric*(S: var KeyFolder, name: string): tuple[ok: bool,
-    err: string] {.role: orchestrator, tag: "appApi|cryptoBoundary|write".} =
+proc newSymmetric*(S: var KeyFolder, name: string): Outcome {.
+    role: orchestrator, tag: "appApi|cryptoBoundary|write".} =
   ## S/name: 32 fresh random bytes, sealed.
   var
     err: string = S.taken(name, kkSymmetric)
   if err.len > 0:
-    return (false, err)
+    return failed(err)
   result = S.store.put(symPrefix & name, cryptoRandomBytes(seedBytes))
 
 proc importWords*(S: var KeyFolder, name: string, k: KeyKind,
-    text: string): tuple[ok: bool, err: string] {.role: orchestrator,
+    text: string): Outcome {.role: orchestrator,
     tag: "appApi|cryptoBoundary|parsing|write".} =
   ## S/name: where the key goes. k: only kkSymmetric; a pair is rebuilt by
   ## nebel, which knows how to grow one.
   ## text: the 24 words `secretWords` printed on the other machine.
   var
     err: string = S.taken(name, k)
-    got: Answer[seq[uint8]] = default(Answer[seq[uint8]])
+    got: seq[uint8] = @[]
   if err.len > 0:
-    return (false, err)
+    return failed(err)
   if k != kkSymmetric:
-    return (false, "only a symmetric key is imported here; pairs and " &
+    return failed("only a symmetric key is imported here; pairs and " &
       "peers are handled by nebel")
-  got = fromWords(text)
-  if not got.ok:
-    return (false, got.err)
-  if got.value.len != seedBytes:
-    return (false, "a key is 24 words; these were " &
+  got = fromWords(text).orReturn
+  if got.len != seedBytes:
+    return failed("a key is 24 words; these were " &
       $(text.splitWhitespace().len))
-  result = S.store.put(symPrefix & name, got.value)
+  result = S.store.put(symPrefix & name, got)
 
 
-proc dropKey*(S: var KeyFolder, e: KeyEntry): tuple[ok: bool, err: string] {.
+proc dropKey*(S: var KeyFolder, e: KeyEntry): Outcome {.
     role: actor, tag: "appApi|cryptoBoundary|delete".} =
   ## S/e: forget one key and every file it has.
   try:
@@ -197,9 +195,9 @@ proc dropKey*(S: var KeyFolder, e: KeyEntry): tuple[ok: bool, err: string] {.
       result = S.store.drop(symPrefix & e.name)
     of kkPeer:
       removeFile(S.keyFile(e.name, kfPeerPin))
-      result = (true, "")
+      result = succeeded()
   except CatchableError as exc:
-    result = (false, exc.msg)
+    result = failed(exc.msg)
 
 proc secretWords*(f: KeyFolder, e: KeyEntry): Answer[string] {.
     role: decryptor, tag: "appApi|cryptoBoundary|read".} =
@@ -211,9 +209,9 @@ proc secretWords*(f: KeyFolder, e: KeyEntry): Answer[string] {.
   of kkPair: got = f.store.get(pairPrefix & e.name)
   of kkSymmetric: got = f.store.get(symPrefix & e.name)
   of kkPeer:
-    return refuse[string]("a peer's secret half is theirs, not ours")
+    return failed("a peer's secret half is theirs, not ours")
   if not got.ok:
-    return refuse[string](got.err)
+    return failed(got.err)
   result = answer(toWords(got.value.use()))
 
 proc symmetricKey*(f: KeyFolder, name: string): KeyResult {.role: decryptor,

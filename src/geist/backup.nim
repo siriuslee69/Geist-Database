@@ -20,6 +20,7 @@
 import std/[os, times]
 
 import runePragmas
+import protocols/containers/answer
 
 type
   BackupPolicy* {.role: configurator, tag: "backup|config|types".} = object
@@ -93,7 +94,7 @@ proc shiftSlot(stem: string, i: int) {.role: dataWriter, inline,
   moveFile(src, dst)
 
 proc rotateOne(source, stem: string,
-    copies: int): tuple[ok: bool, err: string] {.
+    copies: int): Outcome {.
     role: dataWriter, tag: "backup|storageIo|write".} =
   ## source: the live artifact to copy.
   ## stem: the name the SLOTS are built from, which must not carry a
@@ -112,9 +113,9 @@ proc rotateOne(source, stem: string,
       i = i - 1
     if fileExists(source):
       copyFile(source, slotPath(stem, 1))
-    result = (true, "")
+    result = succeeded()
   except CatchableError as exc:
-    result = (false, exc.msg)
+    result = failed(exc.msg)
 
 proc missingArtifact(P: openArray[string]): string {.role: parser,
     tag: "backup|storageIo".} =
@@ -126,12 +127,12 @@ proc missingArtifact(P: openArray[string]): string {.role: parser,
   result = ""
 
 proc rotateNamed(path, stem: string, copies: int,
-    copied: var seq[string]): tuple[ok: bool, err: string] {.
+    copied: var seq[string]): Outcome {.
     role: dataWriter, tag: "backup|storageIo|write".} =
   ## path/stem/copies: one artifact rotated, when it is named at all.
   ## copied: gains the new slot-1 path on success.
   if path.len == 0:
-    return (true, "")
+    return succeeded()
   result = rotateOne(path, stem, copies)
   if result.ok:
     copied.add slotPath(stem, 1)
@@ -149,7 +150,7 @@ proc runBackup*(P: openArray[string], stems: openArray[string],
   var
     t: int64 = now
     decision: tuple[yes: bool, reason: string] = (false, "")
-    step: tuple[ok: bool, err: string] = (false, "")
+    step: Outcome = (false, "")
     i: int = 0
   if t == 0'i64:
     t = getTime().toUnix()
@@ -188,8 +189,7 @@ proc restorePaths*(P: openArray[string], slot: int): seq[string] {.
     result.add slotPath(P[i], slot)
     i = i + 1
 
-proc restoreFrom*(P: openArray[string], slot: int): tuple[ok: bool,
-    err: string] {.role: dataWriter,
+proc restoreFrom*(P: openArray[string], slot: int): Outcome {.role: dataWriter,
     tag: "backup|storageIo|write".} =
   ## P: live artifact set to overwrite.
   ## slot: rotation slot to restore. The whole set is verified present
@@ -200,13 +200,13 @@ proc restoreFrom*(P: openArray[string], slot: int): tuple[ok: bool,
   src = restorePaths(P, slot)
   while i < src.len:
     if not fileExists(src[i]):
-      return (false, "cannot restore: missing " & src[i])
+      return failed("cannot restore: missing " & src[i])
     i = i + 1
   i = 0
   try:
     while i < src.len:
       copyFile(src[i], P[i])
       i = i + 1
-    result = (true, "")
+    result = succeeded()
   except CatchableError as exc:
-    result = (false, exc.msg)
+    result = failed(exc.msg)

@@ -51,18 +51,18 @@ proc readHeader(n: JsonNode, f: DocFormat): Answer[TableHead] {.
     shape: tuple[ok: bool, value: TextShape] = (false, shRows)
     binary: tuple[ok: bool, value: BinaryForm] = (false, bfHex)
   if n.kind != JObject or n.setting("geist", "") != tableMark:
-    return refuse[TableHead]("not a Geist table file: the first line " &
+    return failed("not a Geist table file: the first line " &
       "should be geist = \"table\"")
   if n.setting("version", 0) != tableTextVersion:
-    return refuse[TableHead]("table file version " &
+    return failed("table file version " &
       $n.setting("version", 0) & "; this Geist reads version " &
       $tableTextVersion)
   shape = wordOf(n.setting("shape", "rows"), shapeWords)
   binary = wordOf(n.setting("binary", "hex"), binaryWords)
   if not shape.ok:
-    return refuse[TableHead]("shape must be \"rows\" or \"columns\"")
+    return failed("shape must be \"rows\" or \"columns\"")
   if not binary.ok:
-    return refuse[TableHead]("binary must be \"hex\" or \"escaped\"")
+    return failed("binary must be \"hex\" or \"escaped\"")
   result.value.style = TableTextStyle(format: f, shape: shape.value,
     binary: binary.value, sealed: n.setting("sealed", newSeq[string]()),
     salt: decodeSalt(n.setting("salt", "")))
@@ -107,12 +107,12 @@ proc readSchema(n: JsonNode, h: TableHead): Answer[Schema] {.
   result.value = Schema(typeName: h.typeName, autoCollapse: h.collapse)
   if not n.hasKey("schema") or n["schema"].kind != JArray or
       n["schema"].len == 0:
-    return refuse[Schema]("the file has no [[schema]] entries")
+    return failed("the file has no [[schema]] entries")
   for e in n["schema"].items:
     problem = if e.kind == JObject: result.value.addSlot(e)
               else: "a schema entry is not a table"
     if problem.len > 0:
-      return refuse[Schema](problem)
+      return failed(problem)
   result.ok = true
 
 ## ------------------------------- body -------------------------------
@@ -124,12 +124,12 @@ proc rowNodes(r: JsonNode, s: Schema, i: int): Answer[seq[JsonNode]] {.
   var
     j: int = 0
   if r.kind != JObject:
-    return refuse[seq[JsonNode]]("row " & $i & " is not a table")
+    return failed("row " & $i & " is not a table")
   result.value = newSeq[JsonNode](s.slots.len)
   for key, v in r.pairs:
     j = s.slotIndex(key)
     if j < 0:
-      return refuse[seq[JsonNode]]("row " & $i & ": no field '" & key &
+      return failed("row " & $i & ": no field '" & key &
         "' in the schema (" & describeSchema(s) & ")")
     result.value[j] = v
   result.ok = true
@@ -146,11 +146,11 @@ proc rowsGrid(n: JsonNode, s: Schema): Answer[CellNodes] {.
   if not n.hasKey("rows"):
     return
   if n["rows"].kind != JArray:
-    return refuse[CellNodes]("rows must be a list of tables")
+    return failed("rows must be a list of tables")
   for r in n["rows"].items:
     line = rowNodes(r, s, i)
     if not line.ok:
-      return refuse[CellNodes](line.err)
+      return failed(line.err)
     result.value.add line.value
     i = i + 1
 
@@ -187,11 +187,11 @@ proc columnsGrid(n: JsonNode, s: Schema): Answer[CellNodes] {.
   if not n.hasKey("columns"):
     return
   if n["columns"].kind != JObject:
-    return refuse[CellNodes]("columns must be a table of lists")
+    return failed("columns must be a table of lists")
   for key, v in n["columns"].pairs:
     problem = columnProblem(s, key, v, count)
     if problem.len > 0:
-      return refuse[CellNodes](problem)
+      return failed(problem)
     count = v.len
   while i < count:
     result.value.add newSeq[JsonNode](s.slots.len)
@@ -204,7 +204,7 @@ proc columnsGrid(n: JsonNode, s: Schema): Answer[CellNodes] {.
 proc wrongKind(want: string): CellText {.role: helper, inline,
     tag: "db|parsing".} =
   ## want: what the column needed.
-  result = refuse[string]("expects " & want)
+  result = failed("expects " & want)
 
 proc intText(n: JsonNode, isId: bool): CellText {.role: parser,
     tag: "db|parsing|read".} =
@@ -292,7 +292,7 @@ proc decodeRow(s: Schema, cells: seq[JsonNode], i: int,
   while j < cells.len:
     cell = decodeCell(s, j, cells[j], style, key)
     if not cell.ok:
-      return refuse[seq[string]]("row " & $i & ", field '" &
+      return failed("row " & $i & ", field '" &
         s.nameOf(s.slots[j].nameId) & "': " & cell.err)
     result.value.add cell.value
     j = j + 1
@@ -312,19 +312,19 @@ proc readTableNode(n: JsonNode, h: TableHead, key: Secret): Answer[TextTable] {.
     refused: string = ""
     i: int = 0
   if not schema.ok:
-    return refuse[TextTable](schema.err)
+    return failed(schema.err)
   refused = sealCheck(schema.value, h.style, key)
   if refused.len > 0:
-    return refuse[TextTable](refused)
+    return failed(refused)
   grid = if h.style.shape == shRows: rowsGrid(n, schema.value)
          else: columnsGrid(n, schema.value)
   if not grid.ok:
-    return refuse[TextTable](grid.err)
+    return failed(grid.err)
   result.value = TextTable(schema: schema.value, style: h.style)
   while i < grid.value.len:
     line = decodeRow(schema.value, grid.value[i], i, h.style, key)
     if not line.ok:
-      return refuse[TextTable](line.err)
+      return failed(line.err)
     result.value.cells.add line.value
     i = i + 1
   result.ok = true
@@ -350,7 +350,7 @@ proc readTableText*(text: string, f: DocFormat, key: Secret): Answer[TextTable] 
     p: tuple[ok: bool, n: JsonNode, h: TableHead, err: string] =
       parsedHead(text, f)
   if not p.ok:
-    return refuse[TextTable](p.err)
+    return failed(p.err)
   result = readTableNode(p.n, p.h, key)
 
 proc readTableText*(text: string, f: DocFormat): Answer[TextTable] {.
@@ -368,9 +368,9 @@ proc readTableText*(text: string, f: DocFormat, password: string): Answer[TextTa
     p: tuple[ok: bool, n: JsonNode, h: TableHead, err: string] =
       parsedHead(text, f)
   if not p.ok:
-    return refuse[TextTable](p.err)
+    return failed(p.err)
   if p.h.style.sealed.len > 0 and p.h.style.salt.len == 0:
-    return refuse[TextTable]("this file was sealed with a key, not a " &
+    return failed("this file was sealed with a key, not a " &
       "password: there is no salt in it")
   result = readTableNode(p.n, p.h, deriveKey(password, p.h.style.salt))
 
@@ -378,11 +378,11 @@ proc fileText(path: string): Answer[string] {.
     role: dataFetcher, tag: "db|read|storageIo".} =
   ## path: a file's contents, or why it could not be read.
   if not fileExists(path):
-    return refuse[string]("no file at " & path)
+    return failed("no file at " & path)
   try:
     result = answer(readFile(path))
   except IOError as exc:
-    result = refuse[string](path & ": " & exc.msg)
+    result = failed(path & ": " & exc.msg)
 
 proc readTableFile*[K: Secret | string](path: string, sealer: K): Answer[TextTable] {.
     role: orchestrator,
@@ -391,10 +391,8 @@ proc readTableFile*[K: Secret | string](path: string, sealer: K): Answer[TextTab
   ## sealer: what opens its sealed columns -- the key they were sealed
   ##   with, or the password (whose salt is in the file).
   var
-    got: Answer[string] = fileText(path)
-  if not got.ok:
-    return refuse[TextTable](got.err)
-  result = readTableText(got.value, formatOf(path), sealer)
+    got: string = fileText(path).orReturn
+  result = readTableText(got, formatOf(path), sealer)
 
 proc readTableFile*(path: string): Answer[TextTable] {.
     role: orchestrator, tag: "appApi|db|read|storageIo".} =

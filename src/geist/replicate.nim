@@ -100,18 +100,14 @@ proc applyRow*(S: var Session, r: Row): Answer[RowId] {.
   ## overlapping range, or a whole old log, is harmless. Peers retry; an apply that was not
   ## idempotent would turn a retry into a duplicate.
   var
-    shaped: tuple[ok: bool, err: string] = (false, "")
     ident: tuple[id: RowId, flags: uint64] = (default(RowId), 0'u64)
     change: tuple[old: bool, kind: ChangeKind] = (false, ckAdded)
   if S.readOnly:
-    return refuse[RowId](S.writeRefusal())
-  shaped = validateRow(S.entries.schema, r.data)
-  if not shaped.ok:
-    return refuse[RowId]("row from peer does not fit the schema: " &
-      shaped.err)
+    return failed(S.writeRefusal())
+  validateRow(S.entries.schema, r.data).orReturn("row from peer does not fit the schema: ")
   ident = S.entries.schema.identityOf(r.data)
   if S.hasIdentity() and ident.id == 0'u64:
-    return refuse[RowId]("row from peer carries no identity")
+    return failed("row from peer carries no identity")
   change = S.changeOf(ident, r.data)
   if change.old:
     # Already have this version, or a newer one.
@@ -128,7 +124,7 @@ proc applyRows*(S: var Session, R: openArray[Row]): Answer[int] {.
   var
     i: int = 0
     one: Answer[RowId] = default(Answer[RowId])
-    written: tuple[ok: bool, err: string] = (false, "")
+    written: Outcome = (false, "")
     before: uint32 = 0'u32
   while i < R.len:
     before = S.logCount()

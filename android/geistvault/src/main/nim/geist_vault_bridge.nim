@@ -42,6 +42,7 @@ import std/[json, locks, strutils]
 
 import runePragmas
 import geist
+import protocols/containers/answer
 
 type
   Opened {.role: truthState, expectedCount: [0, 8], lifeCycle: lcSession.} = ref object
@@ -53,13 +54,13 @@ var
   gate: Lock = default(Lock)
   opened: seq[Opened] = @[]
   nextHandle: int = 1
-  answer: string = ""
+  answerText: string = ""
 
 initLock(gate)
 
 proc reply(code: int32, body: JsonNode): int32 {.role: helper.} =
   ## code/body: kept as the answer Kotlin fetches next; code is returned.
-  answer = $body
+  answerText = $body
   result = code
 
 proc failure(code: int32, text: string): int32 {.role: helper.} =
@@ -104,7 +105,7 @@ proc onRing(q: JsonNode, o: Opened): int32 {.role: orchestrator.} =
   ## q: a request naming one ring of the open set o.
   var
     ring: string = q{"ring"}.getStr()
-    r: tuple[ok: bool, err: string] = (false, "")
+    r: Outcome = (false, "")
   case q{"op"}.getStr()
   of "unlock":
     r = o.rings.unlock(ring, q{"password"}.getStr())
@@ -130,7 +131,7 @@ proc onSet(q: JsonNode): int32 {.role: orchestrator.} =
   ## q: a request about a whole set: save, close, or anything ring-level.
   var
     o: Opened = find(q{"handle"}.getInt())
-    r: tuple[ok: bool, err: string] = (false, "")
+    r: Outcome = (false, "")
   if o == nil:
     return failure(-1, "no open keyring set with that handle")
   case q{"op"}.getStr()
@@ -172,7 +173,7 @@ proc vaultCall*(text: string): int32 {.role: orchestrator.} =
 proc lastAnswer*(): string {.role: parser, stage: stDone.} =
   ## The JSON answer to the most recent call.
   withLock gate:
-    result = answer
+    result = answerText
 
 ## ------------------------------ JNI ----------------------------------
 ##
