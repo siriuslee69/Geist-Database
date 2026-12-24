@@ -93,7 +93,7 @@ proc growOne(dir, baseDir, changePath: string, A: openArray[string]): Outcome {.
   result = syncDir(dir)
 
 proc forMirrors(M: openArray[string], baseName: string,
-    one: proc (dir: string): Outcome {.gcsafe, raises: [CatchableError].}): Outcome {.
+    one: proc (dir: string): Outcome {.gcsafe.}): Outcome {.
     role: orchestrator.} =
   ## M/baseName: every mirror folder. one: what is done with the store's folder in it.
   ## Every mirror is tried; the first failure is the answer.
