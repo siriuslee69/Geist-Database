@@ -20,6 +20,7 @@
 import runePragmas
 import ../types
 import ./batch
+import ./spread
 
 type
   Piece* {.role: truthState, tag: "batch|cryptoBoundary|types".} = object
@@ -51,31 +52,18 @@ proc gather(rows: ByteSeq, P: seq[Piece]): ByteSeq {.role: helper,
     tag: "batch|cryptoBoundary|read".} =
   ## rows: the cluster's row region.
   ## P: pieces copied out in order to form one contiguous batch buffer.
-  var
-    i: int = 0
-    j: int = 0
-  while i < P.len:
-    j = 0
-    while j < P[i].len:
-      result.add rows[P[i].at + j]
-      j = j + 1
-    i = i + 1
+  for p in P:
+    result.add rows.toOpenArray(p.at, p.at + p.len - 1)
 
 proc scatter(rows: var ByteSeq, P: seq[Piece], A: ByteSeq) {.
     role: dataWriter, tag: "batch|cryptoBoundary|write".} =
   ## rows: row region written back in place.
   ## P/A: the same piece list and the transformed bytes.
-  var
-    i: int = 0
-    j: int = 0
-    k: int = 0
-  while i < P.len:
-    j = 0
-    while j < P[i].len:
-      rows[P[i].at + j] = A[k]
-      j = j + 1
-      k = k + 1
-    i = i + 1
+  var k: int = 0
+  for p in P:
+    if p.len > 0:
+      copyMem(addr rows[p.at], unsafeAddr A[k], p.len)
+    k = k + p.len
 
 proc batchPieces(s: Schema, rows: ByteSeq, first, last: uint32,
     slots: seq[int]): tuple[pieces: seq[Piece], rowLens: seq[int]] {.
@@ -111,24 +99,6 @@ proc slotOf(L: Ledger, g: int, b: uint32): int {.role: math, inline,
   ##   entries = | b0 g0 | b0 g1 | ... | b1 g0 | b1 g1 | ...
   result = int(b) * max(1, L.groups.len) + int(L.groups[g].groupId)
 
-proc entryFor(L: var Ledger, g: int, b: uint32, cipher: CipherKind,
-    treeHash: HashKind, keyRef: KeyId): LedgerEntry {.
-    role: truthBuilder, tag: "batch|cryptoBoundary".} =
-  ## L/g/b: the entry batch b of group g is sealed under -- the one on
-  ## file, grown into when new, with its coordinates filled in.
-  ## cipher/treeHash: what this seal uses.
-  ## keyRef: the key to use when the entry names none yet. An entry that
-  ## already names one keeps it: re-sealing a batch must not move it to
-  ## another key behind the ledger's back.
-  L.ensureCapacity(b)
-  result = L.entries[L.slotOf(g, b)]
-  result.groupId = L.groups[g].groupId
-  result.batchIndex = b
-  result.cipher = cipher
-  result.treeHash = treeHash
-  if result.keyRef == 0'u64:
-    result.keyRef = keyRef
-
 proc storedEntry(L: Ledger, g: int, b: uint32): LedgerEntry {.role: parser,
     tag: "batch|cryptoBoundary".} =
   ## L/g/b: the entry batch b of group g was sealed under; ValueError when
@@ -139,81 +109,6 @@ proc storedEntry(L: Ledger, g: int, b: uint32): LedgerEntry {.role: parser,
       $L.groups[g].groupId & ": the database cannot be decrypted " &
       "without its ledger")
   result = L.entries[L.slotOf(g, b)]
-
-proc rowSlicesOf(plain: ByteSeq, lens: seq[int]): seq[ByteSeq] {.
-    role: parser, tag: "batch".} =
-  ## plain/lens: one batch's gathered bytes cut back into its rows.
-  var
-    o: int = 0
-  for n in lens:
-    result.add plain[o ..< o + n]
-    o = o + n
-
-proc sealCluster*(master: Secret, L: var Ledger, s: Schema,
-    rows: var ByteSeq, rowCount: uint32,
-    databaseId: string, schemaVersion: uint16,
-    cipher: CipherKind, keyRef: KeyId,
-    treeHash: HashKind = hkBlake3) {.role: encryptor,
-    tag: "appApi|batch|cryptoBoundary|write".} =
-  ## master/L: key material and the ledger receiving one entry per batch.
-  ## s/rows/rowCount: the cluster being sealed in place.
-  ## databaseId/schemaVersion: AAD components binding each batch's position.
-  ## cipher/keyRef/treeHash: policy from the configuration. Each is
-  ##   recorded in the ledger entry so the data stays readable if the
-  ##   configuration later changes.
-  var
-    g: int = 0
-    b: uint32 = 0'u32
-    built: tuple[pieces: seq[Piece], rowLens: seq[int]] = (@[], @[])
-    plain: ByteSeq = @[]
-    sealedBytes: ByteSeq = @[]
-    e: LedgerEntry = default(LedgerEntry)
-  if L.batchRows == 0'u32 or rowCount == 0'u32:
-    return
-  if not s.isDense():
-    raise newException(ValueError,
-      "sealCluster needs a dense schema: a column group is only a byte " &
-      "range when every row has the same shape. Use sealPacked.")
-  while g < L.groups.len:
-    b = 0'u32
-    while b * L.batchRows < rowCount:
-      e = L.entryFor(g, b, cipher, treeHash, keyRef)
-      built = batchPieces(s, rows, b * L.batchRows,
-        L.lastRowOf(b, rowCount), L.groups[g].slots)
-      plain = gather(rows, built.pieces)
-      sealedBytes = sealBatch(master, e, databaseId, schemaVersion, plain,
-        rowSlicesOf(plain, built.rowLens), clusterBinding(s, rowCount))
-      L.entries[L.slotOf(g, b)] = e
-      scatter(rows, built.pieces, sealedBytes)
-      b = b + 1'u32
-    g = g + 1
-
-proc openCluster*(master: Secret, L: Ledger, s: Schema,
-    rows: var ByteSeq, rowCount: uint32,
-    databaseId: string, schemaVersion: uint16) {.role: decryptor,
-    tag: "appApi|batch|cryptoBoundary|read".} =
-  ## master/L: key material and the ledger holding each batch's coordinates.
-  ## s/rows/rowCount: the cluster decrypted in place.
-  ## databaseId/schemaVersion: the same AAD components used when sealing.
-  var
-    g: int = 0
-    b: uint32 = 0'u32
-    built: tuple[pieces: seq[Piece], rowLens: seq[int]] = (@[], @[])
-    cipherBytes: ByteSeq = @[]
-    plain: ByteSeq = @[]
-  if L.batchRows == 0'u32 or rowCount == 0'u32:
-    return
-  while g < L.groups.len:
-    b = 0'u32
-    while b * L.batchRows < rowCount:
-      built = batchPieces(s, rows, b * L.batchRows,
-        L.lastRowOf(b, rowCount), L.groups[g].slots)
-      cipherBytes = gather(rows, built.pieces)
-      plain = openBatch(master, L.storedEntry(g, b), databaseId,
-        schemaVersion, cipherBytes, built.rowLens, clusterBinding(s, rowCount))
-      scatter(rows, built.pieces, plain)
-      b = b + 1'u32
-    g = g + 1
 
 proc lensOf(offsets: seq[uint32], first, last: uint32): seq[int] {.role: parser,
     tag: "batch|read".} =
@@ -241,6 +136,126 @@ proc spanOf(offsets: seq[uint32], first, last: uint32, n: int): tuple[a, z: int]
     raise newException(ValueError, "damaged data: row offsets " & $result.a & ".." &
       $result.z & " lie outside the " & $n & " stored bytes")
 
+## ------------------------- one batch, any core ------------------------
+##
+## No batch needs another one: each has its own bytes, its own key and its own ledger
+## entry. So sealing and opening a cluster is "spread the batches" (spread.nim).
+## The ledger is grown first; after that a core only writes into its own entry.
+
+type
+  Work {.role: preparedData, tag: "batch|cryptoBoundary|types".} = object
+    ## What every core needs. The pointers are the caller's, who waits.
+    master: ptr Secret
+    L: ptr Ledger
+    s: ptr Schema
+    rows: ptr ByteSeq
+    offsets: ptr seq[uint32]
+    rowCount: uint32
+    batches: int
+    databaseId: string
+    schemaVersion: uint16
+    binding: ByteSeq
+    cipher: CipherKind
+    treeHash: HashKind
+    keyRef: KeyId
+    sealing: bool
+
+proc runBatch(w: ptr Work, slot: int, groupId: uint16, b: uint32,
+    A: var openArray[uint8], lens: seq[int]) {.role: orchestrator,
+    tag: "batch|cryptoBoundary".} =
+  ## slot: the batch's place in the ledger. A/lens: its bytes and row lengths.
+  ## An entry that names a key keeps it: sealing again must not move a batch to
+  ## another key behind the ledger's back.
+  template e: untyped = w.L.entries[slot]
+  if not w.sealing:
+    openBatchInPlace(w.master[], e, w.databaseId, w.schemaVersion, A, lens, w.binding)
+    return
+  e.cipher = w.cipher
+  e.treeHash = w.treeHash
+  e.groupId = groupId
+  e.batchIndex = b
+  if e.keyRef == 0'u64:
+    e.keyRef = w.keyRef
+  sealBatchInPlace(w.master[], e, w.databaseId, w.schemaVersion, A, lens, w.binding)
+
+proc packedPiece(env: pointer, i: int) {.role: orchestrator, nimcall, gcsafe.} =
+  ## env: Work. i: the batch.
+  var
+    w: ptr Work = cast[ptr Work](env)
+    first: uint32 = uint32(i) * w.L.batchRows
+    last: uint32 = w.L[].lastRowOf(uint32(i), w.rowCount)
+    at: tuple[a, z: int] = spanOf(w.offsets[], first, last, w.rows[].len)
+  runBatch(w, i * max(1, w.L.groups.len), 0'u16, uint32(i),
+    w.rows[].toOpenArray(at.a, at.z - 1), lensOf(w.offsets[], first, last))
+
+proc densePiece(env: pointer, i: int) {.role: orchestrator, nimcall, gcsafe.} =
+  ## env: Work. i: all batches of group 0, then all of group 1 …
+  var
+    w: ptr Work = cast[ptr Work](env)
+    g: int = i div w.batches
+    b: uint32 = uint32(i mod w.batches)
+    built: tuple[pieces: seq[Piece], rowLens: seq[int]] = batchPieces(w.s[], w.rows[],
+      b * w.L.batchRows, w.L[].lastRowOf(b, w.rowCount), w.L.groups[g].slots)
+    A: ByteSeq = gather(w.rows[], built.pieces)
+  runBatch(w, w.L[].slotOf(g, b), w.L.groups[g].groupId, b, A, built.rowLens)
+  scatter(w.rows[], built.pieces, A)
+
+proc allBatches(w: var Work) {.role: orchestrator, tag: "batch|cryptoBoundary".} =
+  ## w: every batch of the cluster sealed or opened, on as many cores as it is worth.
+  var
+    last: uint32 = (w.rowCount - 1'u32) div w.L.batchRows
+    groups: int = if w.offsets == nil: w.L.groups.len else: 1
+  w.batches = int(last) + 1
+  w.binding = clusterBinding(w.s[], w.rowCount)
+  if w.sealing:
+    w.L[].ensureCapacity(last)
+  elif w.batches * max(1, w.L.groups.len) > w.L.entries.len:
+    raise newException(ValueError, "ledger is missing batches: it has " &
+      $w.L.entries.len & " entries for " & $w.batches & " batches. The database " &
+      "cannot be decrypted without its ledger")
+  spread(w.batches * groups, w.rows[].len, addr w,
+    if w.offsets == nil: densePiece else: packedPiece)
+
+## ------------------------- dense: column groups -----------------------
+
+proc sealCluster*(master: Secret, L: var Ledger, s: Schema,
+    rows: var ByteSeq, rowCount: uint32,
+    databaseId: string, schemaVersion: uint16,
+    cipher: CipherKind, keyRef: KeyId,
+    treeHash: HashKind = hkBlake3) {.role: encryptor,
+    tag: "appApi|batch|cryptoBoundary|write".} =
+  ## master/L: key material and the ledger receiving one entry per batch.
+  ## s/rows/rowCount: the cluster being sealed in place.
+  ## databaseId/schemaVersion: AAD components binding each batch's position.
+  ## cipher/keyRef/treeHash: policy from the configuration. Each is
+  ##   recorded in the ledger entry so the data stays readable if the
+  ##   configuration later changes.
+  var w: Work = Work(master: unsafeAddr master, L: addr L, s: unsafeAddr s,
+    rows: addr rows, rowCount: rowCount, databaseId: databaseId,
+    schemaVersion: schemaVersion, cipher: cipher, treeHash: treeHash, keyRef: keyRef,
+    sealing: true)
+  if L.batchRows == 0'u32 or rowCount == 0'u32:
+    return
+  if not s.isDense():
+    raise newException(ValueError,
+      "sealCluster needs a dense schema: a column group is only a byte " &
+      "range when every row has the same shape. Use sealPacked.")
+  allBatches(w)
+
+proc openCluster*(master: Secret, L: Ledger, s: Schema,
+    rows: var ByteSeq, rowCount: uint32,
+    databaseId: string, schemaVersion: uint16) {.role: decryptor,
+    tag: "appApi|batch|cryptoBoundary|read".} =
+  ## master/L: key material and the ledger holding each batch's coordinates.
+  ## s/rows/rowCount: the cluster decrypted in place.
+  ## databaseId/schemaVersion: the same AAD components used when sealing.
+  var w: Work = Work(master: unsafeAddr master, L: unsafeAddr L, s: unsafeAddr s,
+    rows: addr rows, rowCount: rowCount, databaseId: databaseId,
+    schemaVersion: schemaVersion)
+  if L.batchRows == 0'u32 or rowCount == 0'u32:
+    return
+  allBatches(w)
+
 ## ------------------------- packed (P1) -------------------------------
 ##
 ## A packed row is variable length, so a column group is NOT a byte range:
@@ -265,84 +280,25 @@ proc sealPacked*(master: Secret, L: var Ledger, s: Schema, rows: var ByteSeq,
   ## region un-navigable -- you could not find the row to decrypt without
   ## first decrypting something to learn where it starts. It leaks row
   ## LENGTH, not row content.
-  var
-    b: uint32 = 0'u32
-    first: uint32 = 0'u32
-    last: uint32 = 0'u32
-    a: int = 0
-    z: int = 0
-    plain: ByteSeq = @[]
-    sealedBytes: ByteSeq = @[]
-    rowSlices: seq[ByteSeq] = @[]
-    e: LedgerEntry = default(LedgerEntry)
-    slot: int = 0
-    r: uint32 = 0'u32
-    i: int = 0
+  var w: Work = Work(master: unsafeAddr master, L: addr L, s: unsafeAddr s,
+    rows: addr rows, offsets: unsafeAddr offsets, rowCount: rowCount,
+    databaseId: databaseId, schemaVersion: schemaVersion, cipher: cipher,
+    treeHash: treeHash, keyRef: keyRef, sealing: true)
   if L.batchRows == 0'u32 or rowCount == 0'u32 or offsets.len == 0:
     return
-  while b * L.batchRows < rowCount:
-    first = b * L.batchRows
-    last = min(first + L.batchRows - 1'u32, rowCount - 1'u32)
-    a = int(offsets[int(first)])
-    z = int(offsets[int(last) + 1])
-    plain = rows[a ..< z]
-    rowSlices = @[]
-    r = first
-    while r <= last:
-      rowSlices.add rows[int(offsets[int(r)]) ..< int(offsets[int(r) + 1])]
-      r = r + 1'u32
-    L.ensureCapacity(b)
-    slot = int(b) * max(1, L.groups.len)
-    e = L.entries[slot]
-    e.cipher = cipher
-    e.treeHash = treeHash
-    e.groupId = 0'u16
-    e.batchIndex = b
-    if e.keyRef == 0'u64:
-      e.keyRef = keyRef
-    sealedBytes = sealBatch(master, e, databaseId, schemaVersion, plain,
-      rowSlices, clusterBinding(s, rowCount))
-    L.entries[slot] = e
-    i = 0
-    while i < sealedBytes.len:
-      rows[a + i] = sealedBytes[i]
-      i = i + 1
-    b = b + 1'u32
+  allBatches(w)
 
 proc openPacked*(master: Secret, L: Ledger, s: Schema, rows: var ByteSeq,
     offsets: seq[uint32], rowCount: uint32, databaseId: string,
     schemaVersion: uint16) {.role: decryptor,
     tag: "appApi|batch|cryptoBoundary|read".} =
   ## master/L/s/rows/offsets/rowCount: the inverse of `sealPacked`.
-  var
-    b: uint32 = 0'u32
-    first: uint32 = 0'u32
-    last: uint32 = 0'u32
-    a: int = 0
-    z: int = 0
-    plain: ByteSeq = @[]
-    e: LedgerEntry = default(LedgerEntry)
-    slot: int = 0
-    i: int = 0
+  var w: Work = Work(master: unsafeAddr master, L: unsafeAddr L, s: unsafeAddr s,
+    rows: addr rows, offsets: unsafeAddr offsets, rowCount: rowCount,
+    databaseId: databaseId, schemaVersion: schemaVersion)
   if L.batchRows == 0'u32 or rowCount == 0'u32 or offsets.len == 0:
     return
-  while b * L.batchRows < rowCount:
-    first = b * L.batchRows
-    last = min(first + L.batchRows - 1'u32, rowCount - 1'u32)
-    (a, z) = spanOf(offsets, first, last, rows.len)
-    slot = int(b) * max(1, L.groups.len)
-    if slot >= L.entries.len:
-      raise newException(ValueError,
-        "ledger is missing batch " & $b & ": the database cannot be " &
-        "decrypted without its ledger")
-    e = L.entries[slot]
-    plain = openBatch(master, e, databaseId, schemaVersion, rows[a ..< z],
-      lensOf(offsets, first, last), clusterBinding(s, rowCount))
-    i = 0
-    while i < plain.len:
-      rows[a + i] = plain[i]
-      i = i + 1
-    b = b + 1'u32
+  allBatches(w)
 
 ## ------------------------- sealed batches ----------------------------
 ##

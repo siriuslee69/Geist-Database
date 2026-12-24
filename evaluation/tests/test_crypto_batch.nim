@@ -22,13 +22,13 @@ suite "crypto":
 
   # {.testKind: tkUnit.}
   test "whole batch seals and opens":
-    var ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+    var ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
     check ct != plain
     check openBatch(master, e, "db", 1'u16, ct, lens, sd) == plain
 
   # {.testKind: tkUnit.}
   test "a seekable cipher decrypts one row without the batch":
-    var ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+    var ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
     check isSeekable(e.cipher)
     check openRow(master, e, "db", 1'u16, uint64(3 * w),
       ct[3 * w ..< 4 * w]) == rows[3]
@@ -36,16 +36,16 @@ suite "crypto":
   # {.testKind: tkEdgeCase.}
   test "epoch increments on every seal so a nonce is never reused":
     var first = e.epoch
-    discard sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+    discard sealBatch(master, e, "db", 1'u16, plain, lens, sd)
     var second = e.epoch
-    discard sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+    discard sealBatch(master, e, "db", 1'u16, plain, lens, sd)
     check first < second
     check second < e.epoch
 
   # {.testKind: tkEdgeCase.}
   test "AAD binds position: a relocated batch is refused":
     var
-      ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+      ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
       moved = e
     moved.batchIndex = 9'u32
     expect IOError:
@@ -60,7 +60,7 @@ suite "crypto":
   # {.testKind: tkRegression, covers: "sealBatch|openBatch|checkBatch", pins: "sealed batches were decrypted without any integrity or authentication check".}
   test "a changed byte is damage; a changed byte with a recomputed digest is forgery":
     var
-      ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+      ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
       bad = ct
       forged = e
       why = ""
@@ -81,7 +81,7 @@ suite "crypto":
   # {.testKind: tkEdgeCase, covers: "openBatch|checkBatch|boundOf".}
   test "the same sealed bytes cut at other row boundaries, or under another schema, are refused":
     var
-      ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+      ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
       resplit = @[8, 24, 16, 16, 16, 16, 16, 16]     # same total, other boundaries
       otherSchema = newSeq[uint8](32)
     otherSchema[0] = 1
@@ -95,14 +95,14 @@ suite "crypto":
   # {.testKind: tkEdgeCase, covers: "openBatch".}
   test "the wrong key fails authentication before anything is decrypted":
     var
-      ct = sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+      ct = sealBatch(master, e, "db", 1'u16, plain, lens, sd)
       other = initSecret(newSeq[uint8](32))
     expect IOError:
       discard openBatch(other, e, "db", 1'u16, ct, lens, sd)
 
   # {.testKind: tkUnit.}
   test "a row verifies against the root with a log2(N) path":
-    discard sealBatch(master, e, "db", 1'u16, plain, rows, sd)
+    discard sealBatch(master, e, "db", 1'u16, plain, lens, sd)
     var
       key = deriveBatchKey(master, e.keyRef, e.groupId, e.batchIndex, e.epoch)
       leaves: seq[ByteSeq] = @[]
@@ -128,6 +128,44 @@ suite "crypto":
     check ledgerRowOf(0'u32, 10'u32) == 0'u32
     check ledgerRowOf(9'u32, 10'u32) == 0'u32
     check ledgerRowOf(10'u32, 10'u32) == 1'u32
+
+  # {.testKind: tkProperty, covers: "applyKeystream|applyKeystreamInPlace".}
+  test "any stretch of a long text gives what the whole text gives there":
+    var
+      keys = deriveStreamKeys(master, @[1'u8, 2, 3])
+      A = newSeq[uint8](5 * 1024 * 1024 + 77)
+      whole: ByteSeq = @[]
+    for i in 0 ..< A.len: A[i] = uint8((i * 7 + i shr 9) and 0xFF)
+    for c in [ckChaCha20, ckAesCtr, ckCascade]:
+      whole = applyKeystream(c, keys, 0'u64, A)
+      check whole != A
+      check applyKeystream(c, keys, 0'u64, whole) == A
+      for (o, n) in [(0, 1), (1, 62), (63, 2), (64, 64), (100, 5000),
+          (1048570, 3 * 1024 * 1024), (A.len - 3, 3)]:
+        check applyKeystream(c, keys, uint64(o), A[o ..< o + n]) == whole[o ..< o + n]
+
+  # {.testKind: tkBugfix, covers: "sealPacked|openPacked", pins: "a sealed row over 8 MiB crashed: a thread was joined that had never been started".}
+  test "a row over 8 MiB is sealed and opened, next to many small ones":
+    type Big = object
+      name: string
+      body: seq[uint8]
+    var
+      root = getTempDir() / "geist_t_big_row"
+      S = default(Session)
+      big = newSeq[uint8](9 * 1024 * 1024 + 5)
+    removeDir(root)
+    for i in 0 ..< big.len: big[i] = uint8((i * 13 + i shr 11) and 0xFF)
+    S = openSession[Big](root, "main", secureAppConfig(), password = "pw")
+    for i in 0 ..< 300: discard S.put(Big(name: "n" & $i, body: @[uint8(i and 0xFF)]))
+    discard S.put(Big(name: "big", body: big))
+    check S.save().ok
+    S.close()
+    S = openSession[Big](root, "main", secureAppConfig(), password = "pw")
+    check S.entryCount() == 301'u32
+    check get[Big](S, 300'u32).body == big
+    check get[Big](S, 77'u32).name == "n77"
+    S.close()
+    removeDir(root)
 
 suite "sealed store checks":
   # {.testKind: tkIntegration, covers: "verifyStoreIntegrity|openKeyrings|unlock".}

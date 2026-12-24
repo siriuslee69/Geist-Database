@@ -47,13 +47,10 @@ proc authTag*(m: MacKind, key: Secret, msg, aad: openArray[uint8],
   ##   ledger row or column and still verify.
   ## outLen: tag width from the configuration.
   var
-    buf: ByteSeq = @[]
-    i: int = 0
-  buf = @aad
+    buf: ByteSeq = newSeqOfCap[uint8](aad.len + 1 + msg.len)
+  buf.add aad
   buf.add uint8(0xFF)
-  while i < msg.len:
-    buf.add msg[i]
-    i = i + 1
+  buf.add msg
   result = geistMacOf(m, key, buf, outLen)
 
 proc verifyTag*(m: MacKind, key: Secret, msg, aad,
@@ -82,16 +79,13 @@ proc leafHash*(key: Secret, i: uint32, A: openArray[uint8],
   ## Always full width: a Merkle tree needs collision resistance, which a
   ## 16-byte digest would put at 2^64.
   var
-    buf: ByteSeq = @[]
+    buf: ByteSeq = newSeqOfCap[uint8](leafDomain.len + 4 + A.len)
     j: int = 0
-  buf = @(cast[ByteSeq](leafDomain))
+  buf.add leafDomain.toOpenArrayByte(0, leafDomain.high)
   while j < 4:
     buf.add uint8((i shr (j * 8)) and 0xFF'u32)
     j = j + 1
-  j = 0
-  while j < A.len:
-    buf.add A[j]
-    j = j + 1
+  buf.add A
   result = geistKeyedHash(h, key, buf, fullDigestBytes)
 
 proc nodeHash*(l, r: openArray[uint8],

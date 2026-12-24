@@ -165,61 +165,70 @@ proc boundOf*(databaseId: string, e: LedgerEntry, schemaVersion: uint16,
   for n in lens:
     result.appendU32Le(uint32(n))
 
-proc framed(aad, A: openArray[uint8]): ByteSeq {.role: helper,
+proc addFramed(t: var ByteSeq, aad, A: openArray[uint8]) {.role: helper,
     tag: "batch|cryptoBoundary".} =
-  ## aad/A: position and sealed bytes, joined with the position's length in
-  ## front so no (position, bytes) pair can be re-split into another.
-  result.appendU32Le(uint32(aad.len))
-  result.add(aad)
-  result.add(A)
+  ## t: gains position and sealed bytes, with the position's length in front so no
+  ## (position, bytes) pair can be re-split into another.
+  t.appendU32Le(uint32(aad.len))
+  t.add(aad)
+  t.add(A)
 
 proc batchDigest*(aad, A: openArray[uint8]): ByteSeq {.role: encryptor,
     tag: "batch|cryptoBoundary".} =
   ## aad/A: position and sealed bytes -> the unkeyed Gimli integrity digest.
   ## Public on purpose: anyone may compute it (see `checkBatch`).
-  result = geistHash(hkGimli, @(cast[ByteSeq]("geist-batch-digest-v1")) & framed(aad, A),
-    batchCheckBytes)
+  const label = "geist-batch-digest-v1"
+  var t: ByteSeq = newSeqOfCap[uint8](label.len + 4 + aad.len + A.len)
+  t.add(label.toOpenArrayByte(0, label.high))
+  t.addFramed(aad, A)
+  result = geistHash(hkGimli, t, batchCheckBytes)
 
 proc batchTag(batchKey: Secret, aad, A: openArray[uint8]): ByteSeq {.
     role: encryptor, tag: "batch|cryptoBoundary".} =
   ## batchKey/aad/A: the keyed BLAKE3 tag. Its key is derived under its own
   ## label, so the MAC never shares a key with either cipher leg.
   var
+    t: ByteSeq = newSeqOfCap[uint8](4 + aad.len + A.len)
     macKey: Secret = initSecret(blake3TyrKeyedHash(batchKey.use(),
       cast[ByteSeq]("geist-batch-mac-v1"), 32))
-  result = geistKeyedHash(hkBlake3, macKey, framed(aad, A), batchCheckBytes)
+  t.addFramed(aad, A)
+  result = geistKeyedHash(hkBlake3, macKey, t, batchCheckBytes)
 
-proc sealBatch*(master: Secret, e: var LedgerEntry, databaseId: string,
-    schemaVersion: uint16, A: openArray[uint8],
-    R: seq[ByteSeq], binding: openArray[uint8]): ByteSeq {.role: encryptor,
+proc sealBatchInPlace*(master: Secret, e: var LedgerEntry, databaseId: string,
+    schemaVersion: uint16, A: var openArray[uint8], lens: openArray[int],
+    binding: openArray[uint8]) {.role: encryptor,
     tag: "appApi|batch|cryptoBoundary|write".} =
   ## master: key material.
-  ## binding: the cluster's `clusterBinding`, bound into both checks.
   ## e: ledger entry; its epoch is incremented here, never reused.
   ## databaseId/schemaVersion: AAD components binding the batch in place.
-  ## A: concatenated plaintext for this (batch, group).
-  ## R: per-row byte slices, used to build the Merkle leaves.
+  ## A: the batch's rows, one behind the other; sealed in place.
+  ## lens: each row's length; the rows are the Merkle leaves.
+  ## binding: the cluster's `clusterBinding`, bound into both checks.
   var
     key: Secret = default(Secret)
-    keys: StreamKeys = default(StreamKeys)
     aad: ByteSeq = @[]
-    leaves: seq[ByteSeq] = @[]
-    lens: seq[int] = @[]
+    leaves: seq[ByteSeq] = newSeqOfCap[ByteSeq](lens.len)
     bound: ByteSeq = @[]
-    i: int = 0
+    o: int = 0
   e.epoch = e.epoch + 1'u64
   key = deriveBatchKey(master, e.keyRef, e.groupId, e.batchIndex, e.epoch)
   aad = buildAad(databaseId, e.groupId, e.batchIndex, e.epoch, schemaVersion)
-  keys = deriveStreamKeys(key, aad)
-  result = applyKeystream(e.cipher, keys, 0'u64, A)
-  while i < R.len:
-    leaves.add leafHash(key, uint32(i), R[i], e.treeHash)
-    lens.add R[i].len
-    i = i + 1
+  for i, n in lens:
+    leaves.add leafHash(key, uint32(i), A.toOpenArray(o, o + n - 1), e.treeHash)
+    o = o + n
   e.root = merkleRoot(leaves, e.treeHash)
+  applyKeystreamInPlace(e.cipher, deriveStreamKeys(key, aad), 0'u64, A)
   bound = boundOf(databaseId, e, schemaVersion, lens, binding)
-  e.digest = batchDigest(bound, result)
-  e.tag = batchTag(key, bound, result)
+  e.digest = batchDigest(bound, A)
+  e.tag = batchTag(key, bound, A)
+
+proc sealBatch*(master: Secret, e: var LedgerEntry, databaseId: string,
+    schemaVersion: uint16, A: openArray[uint8], lens: openArray[int],
+    binding: openArray[uint8]): ByteSeq {.role: encryptor,
+    tag: "appApi|batch|cryptoBoundary|write".} =
+  ## As `sealBatchInPlace`, into a new sequence; A stays as it is.
+  result = @A
+  sealBatchInPlace(master, e, databaseId, schemaVersion, result, lens, binding)
 
 proc checkBatch*(e: LedgerEntry, databaseId: string, schemaVersion: uint16,
     A: openArray[uint8], lens: openArray[int], binding: openArray[uint8]): bool {.
@@ -231,22 +240,18 @@ proc checkBatch*(e: LedgerEntry, databaseId: string, schemaVersion: uint16,
   result = e.digest.len == batchCheckBytes and constantTimeEq(
     batchDigest(boundOf(databaseId, e, schemaVersion, lens, binding), A), e.digest)
 
-proc openBatch*(master: Secret, e: LedgerEntry, databaseId: string,
-    schemaVersion: uint16, A: openArray[uint8], lens: openArray[int],
-    binding: openArray[uint8]): ByteSeq {.role: decryptor,
+proc openBatchInPlace*(master: Secret, e: LedgerEntry, databaseId: string,
+    schemaVersion: uint16, A: var openArray[uint8], lens: openArray[int],
+    binding: openArray[uint8]) {.role: decryptor,
     tag: "appApi|batch|cryptoBoundary|read".} =
-  ## master/e/databaseId/schemaVersion/binding: as for `sealBatch`.
-  ## A: the whole ciphertext for this (batch, group); lens: its row lengths.
-  ## Both checks come first; nothing is decrypted from bytes that fail one:
+  ## master/e/databaseId/schemaVersion/binding: as for `sealBatchInPlace`.
+  ## A: the whole ciphertext for this (batch, group), opened in place; lens: its row
+  ## lengths. Both checks come first; nothing is decrypted from bytes that fail one:
   ##   digest wrong -> IOError "damaged"     (no key needed to see it)
   ##   tag wrong    -> IOError "tampered"    (digest recomputed, or a wrong key)
   var
-    key: Secret = default(Secret)
-    keys: StreamKeys = default(StreamKeys)
-    aad: ByteSeq = @[]
+    key: Secret = deriveBatchKey(master, e.keyRef, e.groupId, e.batchIndex, e.epoch)
     at: string = " (batch " & $e.batchIndex & ", column group " & $e.groupId & ")"
-  key = deriveBatchKey(master, e.keyRef, e.groupId, e.batchIndex, e.epoch)
-  aad = buildAad(databaseId, e.groupId, e.batchIndex, e.epoch, schemaVersion)
   if not checkBatch(e, databaseId, schemaVersion, A, lens, binding):
     raise newException(IOError, "sealed data is damaged" & at &
       ": its bytes do not match the integrity digest in the ledger")
@@ -254,8 +259,16 @@ proc openBatch*(master: Secret, e: LedgerEntry, databaseId: string,
       batchTag(key, boundOf(databaseId, e, schemaVersion, lens, binding), A), e.tag):
     raise newException(IOError, "sealed data failed authentication" & at &
       ": it was changed after sealing, or this is the wrong key")
-  keys = deriveStreamKeys(key, aad)
-  result = applyKeystream(e.cipher, keys, 0'u64, A)
+  applyKeystreamInPlace(e.cipher, deriveStreamKeys(key,
+    buildAad(databaseId, e.groupId, e.batchIndex, e.epoch, schemaVersion)), 0'u64, A)
+
+proc openBatch*(master: Secret, e: LedgerEntry, databaseId: string,
+    schemaVersion: uint16, A: openArray[uint8], lens: openArray[int],
+    binding: openArray[uint8]): ByteSeq {.role: decryptor,
+    tag: "appApi|batch|cryptoBoundary|read".} =
+  ## As `openBatchInPlace`, into a new sequence; A stays as it is.
+  result = @A
+  openBatchInPlace(master, e, databaseId, schemaVersion, result, lens, binding)
 
 proc openRow*(master: Secret, e: LedgerEntry, databaseId: string,
     schemaVersion: uint16, byteOffset: uint64,

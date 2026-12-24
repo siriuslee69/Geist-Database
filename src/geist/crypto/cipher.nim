@@ -19,14 +19,15 @@
 ## squeeze is sequential and cannot skip blocks. It remains available on
 ## the authentication side, where that property is irrelevant.
 ##
-## Threading: splitting a two-stream XOR across cores only pays once the
-## payload is large. Below `parallelThresholdBytes` the thread setup costs
-## more than the keystream. See docs/DESIGN_RATIONALE.md section 7.
+## Cores: a long text is cut into stretches of `stretchBytes`. Each stretch knows
+## its own offset, so any core can take any of them (spread.nim).
+## See docs/DESIGN_RATIONALE.md section 7.
 
 import tyr
 
 import runePragmas
 import ../types
+import ./spread
 
 const
   chachaBlockBytes* = 64
@@ -34,10 +35,8 @@ const
   cipherKeyBytes* = 32
   chachaNonceBytes* = 12
   aesNonceBytes* = 16
-  parallelThresholdBytes* = 8 * 1024 * 1024
-    ## Below this, the cascade runs both keystreams inline. Spawning two
-    ## threads to encrypt a few hundred bytes is pure overhead; this only
-    ## triggers for multi-gigabyte bulk encrypt/decrypt passes.
+  stretchBytes = 1024 * 1024
+    ## What one core takes at a time. A multiple of both block sizes.
 
 type
   StreamKeys* {.role: truthState, tag: "cryptoBoundary|types".} = object
@@ -82,135 +81,77 @@ proc advanceCounter(n: openArray[uint8], blocks: uint64): ByteSeq {.
     carry = (carry shr 8) + (sum shr 8)
     i = i - 1
 
-proc chachaKeystream(k: StreamKeys, startBlock: uint64, n: int): ByteSeq {.
-    role: encryptor, tag: "cryptoBoundary".} =
-  ## k/startBlock/n: keys, first 64-byte block index, and byte count.
-  result = @(chacha20TyrStream(k.chachaKey, k.chachaNonce, n,
-    uint32(startBlock)))
+proc xorBlocks(c: CipherKind, k: StreamKeys, byteOffset: uint64,
+    A: var openArray[uint8]) {.role: encryptor, tag: "cryptoBoundary".} =
+  ## c/k: cipher and keys. byteOffset: where A starts; a multiple of 64.
+  ## A: changed in place. The cascade is simply both streams, one after the other.
+  var aes: AesCtrState = default(AesCtrState)
+  if c in {ckChaCha20, ckCascade}:
+    chacha20XorInPlace(k.chachaKey, k.chachaNonce,
+      uint32(byteOffset div uint64(chachaBlockBytes)), A)
+  if c in {ckAesCtr, ckCascade}:
+    aes = initAesCtrTyrState(k.aesKey,
+      advanceCounter(k.aesNonce, byteOffset div uint64(aesBlockBytes)))
+    aesCtrXorInPlace(aes, A)
+    aes.clear()
 
-proc aesKeystream(k: StreamKeys, startBlock: uint64, n: int): ByteSeq {.
-    role: encryptor, tag: "cryptoBoundary".} =
-  ## k/startBlock/n: keys, first 16-byte block index, and byte count.
+type
+  Stretches {.role: preparedData.} = object
+    ## One long text for several cores. A: its first byte; it stays the caller's.
+    cipher: CipherKind
+    keys: ptr StreamKeys
+    byteOffset: uint64
+    A: ptr UncheckedArray[uint8]
+    bytes: int
+
+proc xorStretch(env: pointer, i: int) {.role: encryptor, nimcall, gcsafe.} =
+  ## env: Stretches. i: which stretch of `stretchBytes`.
   var
-    zeros: ByteSeq = @[]
-    ctr: ByteSeq = @[]
-  zeros = newSeq[uint8](n)
-  ctr = advanceCounter(k.aesNonce, startBlock)
-  result = @(aesCtrTyrXor(k.aesKey, ctr, zeros))
+    s: ptr Stretches = cast[ptr Stretches](env)
+    a: int = i * stretchBytes
+    z: int = min(a + stretchBytes, s.bytes)
+  xorBlocks(s.cipher, s.keys[], s.byteOffset + uint64(a), toOpenArray(s.A, a, z - 1))
 
-when compileOption("threads"):
-  type
-    KsJob = object
-      keys: ptr StreamKeys
-      startBlock: uint64
-      n: int
-      dst: ptr UncheckedArray[uint8]
-
-  proc chachaWorker(j: KsJob) {.role: encryptor, thread, nimcall.} =
-    ## j: keystream job filling a caller-owned destination buffer.
-    var
-      ks: ByteSeq = @[]
-      i: int = 0
-    ks = chachaKeystream(j.keys[], j.startBlock, j.n)
-    while i < j.n:
-      j.dst[i] = ks[i]
-      i = i + 1
-
-proc cascadeKeystreamParallel(k: StreamKeys, chachaStart, aesStart: uint64,
-    n: int): ByteSeq {.role: encryptor, tag: "cryptoBoundary".} =
-  ## k/chachaStart/aesStart/n: keys, per-leg first block, byte count.
-  ## Only reached above `parallelThresholdBytes`.
-  result = newSeq[uint8](n)
-  when compileOption("threads"):
-    var
-      a: ByteSeq = newSeq[uint8](n)
-      b: ByteSeq = newSeq[uint8](n)
-      keys: StreamKeys = k
-      tA: Thread[KsJob] = default(Thread[KsJob])
-      tB: Thread[KsJob] = default(Thread[KsJob])
-      i: int = 0
-    createThread(tA, chachaWorker, KsJob(keys: addr keys,
-      startBlock: chachaStart, n: n,
-      dst: cast[ptr UncheckedArray[uint8]](addr a[0])))
-    b = aesKeystream(keys, aesStart, n)
-    joinThread(tA)
-    joinThread(tB)
-    while i < n:
-      result[i] = a[i] xor b[i]
-      i = i + 1
-  else:
-    var
-      a: ByteSeq = @[]
-      b: ByteSeq = @[]
-      i: int = 0
-    a = chachaKeystream(k, chachaStart, n)
-    b = aesKeystream(k, aesStart, n)
-    while i < n:
-      result[i] = a[i] xor b[i]
-      i = i + 1
-
-proc xorBytes(a, b: openArray[uint8]): ByteSeq {.role: math, inline,
-    tag: "cryptoBoundary".} =
-  ## a/b: two keystreams of one length -> their XOR, the cascade.
-  var
-    i: int = 0
-  result = newSeq[uint8](a.len)
-  while i < a.len:
-    result[i] = a[i] xor b[i]
-    i = i + 1
-
-proc keystream*(c: CipherKind, k: StreamKeys, byteOffset: uint64,
-    n: int): ByteSeq {.role: encryptor, tag: "cryptoBoundary".} =
-  ## c: cipher selection.
-  ## k: derived stream keys.
-  ## byteOffset: absolute offset inside the batch payload; the whole point
-  ##   of a seekable cipher is that this need not be zero.
-  ## n: number of keystream bytes required.
-  ## Generation is aligned down to a 64-byte block and sliced, so both legs
-  ## stay on their natural block boundaries.
-  var
-    alignedStart: uint64 = 0'u64
-    skew: int = 0
-    span: int = 0
-    raw: ByteSeq = @[]
-  if n <= 0:
-    return @[]
-  alignedStart = (byteOffset div uint64(chachaBlockBytes)) *
-    uint64(chachaBlockBytes)
-  skew = int(byteOffset - alignedStart)
-  span = skew + n
-  case c
-  of ckNone:
-    result = newSeq[uint8](n)
+proc xorAligned(c: CipherKind, k: StreamKeys, byteOffset: uint64,
+    A: var openArray[uint8]) {.role: orchestrator, tag: "cryptoBoundary".} =
+  ## As `xorBlocks`, on several cores when A is long.
+  var s: Stretches = default(Stretches)
+  if A.len <= stretchBytes:
+    xorBlocks(c, k, byteOffset, A)
     return
-  of ckChaCha20:
-    raw = chachaKeystream(k, alignedStart div uint64(chachaBlockBytes), span)
-  of ckAesCtr:
-    raw = aesKeystream(k, alignedStart div uint64(aesBlockBytes), span)
-  of ckCascade:
-    if span >= parallelThresholdBytes:
-      raw = cascadeKeystreamParallel(k,
-        alignedStart div uint64(chachaBlockBytes),
-        alignedStart div uint64(aesBlockBytes), span)
-    else:
-      raw = xorBytes(
-        chachaKeystream(k, alignedStart div uint64(chachaBlockBytes), span),
-        aesKeystream(k, alignedStart div uint64(aesBlockBytes), span))
-  result = raw[skew ..< span]
+  s = Stretches(cipher: c, keys: unsafeAddr k, byteOffset: byteOffset,
+    A: cast[ptr UncheckedArray[uint8]](addr A[0]), bytes: A.len)
+  spread((A.len + stretchBytes - 1) div stretchBytes, A.len, addr s, xorStretch)
+
+proc applyKeystreamInPlace*(c: CipherKind, k: StreamKeys, byteOffset: uint64,
+    A: var openArray[uint8]) {.role: encryptor, tag: "cryptoBoundary".} =
+  ## c/k: cipher and keys.
+  ## byteOffset: absolute offset of A inside the batch; need not be zero, that is the
+  ##   point of a seekable cipher.
+  ## A: plaintext or ciphertext, changed in place; doing it twice gives it back.
+  ##
+  ##   A starts inside a block:   ┊··skew··│ head │ whole blocks …
+  ##                              └── one block is made, its end is used ──┘
+  var
+    B: array[chachaBlockBytes, uint8] = default(array[chachaBlockBytes, uint8])
+    skew: int = int(byteOffset mod uint64(chachaBlockBytes))
+    head: int = 0
+  if A.len == 0 or c == ckNone:
+    return
+  if skew > 0:
+    head = min(chachaBlockBytes - skew, A.len)
+    copyMem(addr B[skew], addr A[0], head)
+    xorBlocks(c, k, byteOffset - uint64(skew), B)
+    copyMem(addr A[0], addr B[skew], head)
+  if head < A.len:
+    xorAligned(c, k, byteOffset + uint64(head), A.toOpenArray(head, A.high))
 
 proc applyKeystream*(c: CipherKind, k: StreamKeys, byteOffset: uint64,
     A: openArray[uint8]): ByteSeq {.role: encryptor,
     tag: "cryptoBoundary".} =
-  ## c/k/byteOffset: cipher, keys and absolute offset of `A` in the batch.
-  ## A: plaintext or ciphertext; the operation is its own inverse.
-  var
-    ks: ByteSeq = @[]
-    i: int = 0
-  ks = keystream(c, k, byteOffset, A.len)
-  result = newSeq[uint8](A.len)
-  while i < A.len:
-    result[i] = A[i] xor ks[i]
-    i = i + 1
+  ## As `applyKeystreamInPlace`, into a new sequence; A stays as it is.
+  result = @A
+  applyKeystreamInPlace(c, k, byteOffset, result)
 
 proc isSeekable*(c: CipherKind): bool {.role: parser, inline,
     tag: "cryptoBoundary|read".} =
