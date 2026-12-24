@@ -463,18 +463,16 @@ cell. Decoding is 17-21 ns.
 
 | | 41 B input | 64 KiB input |
 |---|---:|---:|
-| BLAKE3 | 511 ns | 107 µs |
+| BLAKE3 | 123 ns | 21 µs |
 | SHA3 | 272 ns | 107 µs |
 | Gimli | 281 ns | 224 µs |
 
-**BLAKE3 is the slowest of the three on small inputs** -- about 1.9x
-SHA3 -- because its tree setup is fixed cost that a row-sized message
-never amortises. At 64 KiB it matches SHA3 and Gimli falls to half speed.
-Since almost everything Geist hashes is row-sized, BLAKE3 being the
-default is a choice about ubiquity and review, not speed.
+**BLAKE3 is the fastest of the three at both sizes** (2026-12-24). It was the slowest
+(511 ns, 107 µs) until Tyr began to pick the wide CPU instructions while the
+program runs, in every build, instead of only with `-d:avx2`.
 
-Digest width is not a performance lever: BLAKE3 costs 512 ns at 16 B and
-506 ns at 32 B. The 16-byte packed reference is chosen for *space*, and
+Digest width is not a performance lever: BLAKE3 costs 107 ns at 16 B and
+119 ns at 32 B. The 16-byte packed reference is chosen for *space*, and
 the space saving is the whole justification.
 
 ### MAC combiner

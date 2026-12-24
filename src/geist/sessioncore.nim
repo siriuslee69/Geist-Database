@@ -25,6 +25,7 @@ import ./transpose
 import ./sessionopen
 import ./sessionread
 import protocols/containers/answer
+import protocols/threads/errand
 
 export sessionopen, sessionread
 
@@ -512,8 +513,8 @@ proc collectSave(S: var Session): Outcome =
   if run == nil:
     return succeeded()
   S.run = nil
-  run.waitFor()
-  result = S.adoptPlan(run.plan)
+  discard run.finish()
+  result = S.adoptPlan(run.bag)
 
 proc save*(S: var Session, whole: bool = false): Outcome =
   ## S: everything in it is on the disk when this returns ok.

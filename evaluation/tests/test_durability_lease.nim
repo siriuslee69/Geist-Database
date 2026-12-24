@@ -293,6 +293,20 @@ suite "leases at the edges":
     check run.exitCode == 0
     check not fileExists(root / ".geist-lock")
 
+  # {.testKind: tkRegression, pins: "the exit handler ran with Nim's error mark still set".}
+  test "a program that ends on an error leaves no lock and does not crash on the way out":
+    var
+      root: string = freshRoot("geist_t_lease_error")
+      fixture: string = currentSourcePath().parentDir() / "fixtures" /
+        "exit_on_error.nim"
+      run: tuple[output: string, exitCode: int] = ("", 0)
+    run = execCmdEx("nim c -r --hints:off --warnings:off -o:" &
+      quoteShell(getTempDir() / "geist_exit_on_error") & " " &
+      quoteShell(fixture) & " " & quoteShell(root))
+    check run.exitCode == 1
+    check "stopped on purpose" in run.output and "SIGSEGV" notin run.output
+    check not fileExists(root / ".geist-lock")
+
   # {.testKind: tkRegression, pins: "a failed open kept the write lease".}
   test "a wrong password, then the right one, opens for writing":
     var

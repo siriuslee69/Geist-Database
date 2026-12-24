@@ -164,8 +164,8 @@ type
     onDisk*: OnDisk
     tail*: ChangeWriter
     run*: SaveRun
-    again*: bool
-    unfinished*: int64
+    again*: bool               ## otter:latest a wish; the save that starts grants it
+    unfinished*: int64         ## otter:latest told to the app, which decides whom to tell
     savedNextId: RowId
       ## the next row id the change file names; the meta cluster has an older one
     ## mirrorError: why the last copy to a mirror folder failed; empty when it

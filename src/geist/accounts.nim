@@ -387,6 +387,7 @@ proc putAccountCredential*(A: Accounts, id: string, C: Credential,
     n: string = A.accountNameOf(id)
     R: AccountRow = AccountRow()
     i: int = -1
+  # otter: door secret this compares the KIND of a record, not a password
   if n.len == 0 or C.kind == ckPassword:
     return false
   R = A.byName[n]
@@ -412,6 +413,7 @@ proc removeAccountCredential*(A: Accounts, id, recordId: string,
     return false
   R = A.byName[n]
   i = R.recordIdAt(recordId)
+  # otter: door secret this compares the KIND of a record, not a password
   if i < 0 or R.records[i].kind == ckPassword or R.records.len <= 1:
     return false
   R.records.delete(i)

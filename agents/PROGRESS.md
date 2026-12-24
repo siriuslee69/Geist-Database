@@ -1,4 +1,23 @@
-Commit Message: Saves write only the new rows, and can run beside the session
+Commit Message: A save beside the session is an errand, BLAKE3 is five times faster, a clean end after an error
+
+## 2026-12-24 Errands, faster hashing, a clean end
+
+```text
+  what                                   before        now         where
+  -------------------------------------  ------------  ----------  --------------------------------
+  hash 64 KiB, BLAKE3                    110 us        21 us       Tyr picks the wide instructions
+  5000 rows and one save, plain          78 ms         52 ms         while running (pin moved)
+  the same, sealed (cascade)             186 ms        148 ms
+  one saveSoon                           a new thread  a kept one  Fylgia threads/errand
+```
+
+- Problem: a program that ended on an error crashed a second time (SIGSEGV) and left its lock
+  file. Cause: Nim's mark "an error is on its way" is still set while exit handlers run, and
+  every routine that sees it returns half done. Fix: `calmDown` in lease.nim takes the mark
+  away first. Worked; `test_durability_lease` holds it.
+- `geist verify` on a store that is not sealed: a note, exit code 0, and its rows ARE checked.
+- `nimble checkModular` works again: Mani was missing from its list of folders.
+- Checked: 52 test files.
 
 ## 2026-12-24 Saves: only what is new, on all cores, without waiting
 

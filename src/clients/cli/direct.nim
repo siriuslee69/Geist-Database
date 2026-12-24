@@ -58,7 +58,9 @@ proc cmdVerify*(o: Options) {.role: actor,
     R: IntegrityReport = verifyStoreIntegrity(o.path)
   for p in R.problems:
     echo "  ", p
-  echo (if R.ok: "intact" else: "DAMAGED"), ": ", R.batches, " sealed batch(es) checked"
+  for n in R.notes:
+    echo "  ", n
+  echo (if R.ok: "intact" else: "DAMAGED"), ": ", R.batches, " piece(s) checked"
   if not R.ok:
     quit(1)
 

@@ -23,6 +23,7 @@ import ./batch
 import ./spread
 
 type
+  # otter: kind keep an offset into the row region, not an address like ByteRun
   Piece* {.role: truthState, tag: "batch|cryptoBoundary|types".} = object
     ## One contiguous run of bytes belonging to a batch, as an offset into
     ## the cluster's row region. There is no second region to point at.

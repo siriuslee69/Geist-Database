@@ -127,7 +127,7 @@ suite "records":
       row: JsonNode = nil
     removeDir(dir)
     A = openAccounts(dir).value
-    old = $(%*{"id": "00112233445566778899aabbccddeeff", "name": "bob",
+    old = $(%*{"id": "00112233445566778899aabbccddeeff", "name": "bob",  # otter:allow a made-up id
       "auth": toHex(bytesToString(h(7))).toLowerAscii, "settings": "", "master": "",
       "keys": ["kb"], "at": "1", "off": false})
     appendFrame(A.log, brItem, encodeItem(BoxItem(key: "bob", number: A.log.counter + 1,

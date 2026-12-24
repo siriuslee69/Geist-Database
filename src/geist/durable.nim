@@ -148,6 +148,11 @@ proc bytesOf*(A: openArray[uint8]): ByteRun {.role: helper, inline.} =
   if A.len > 0:
     result = (unsafeAddr A[0], A.len)
 
+proc appendRun(f: File, p: ByteRun): bool {.role: dataWriter, inline.} =
+  ## f/p: written behind what is there. Nothing to write is fine.
+  result = p.len == 0 or f.appendBytes(toOpenArray(
+    cast[ptr UncheckedArray[uint8]](p.at), 0, p.len - 1))
+
 proc writeDurable*(path: string, P: openArray[ByteRun], private: bool = false): tuple[
     ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =
   ## path: destination, created or truncated.
@@ -169,9 +174,7 @@ proc writeDurable*(path: string, P: openArray[ByteRun], private: bool = false): 
     keepPrivate(path, private)
     done = true
     for p in P:
-      if p.len > 0:
-        done = done and f.appendBytes(toOpenArray(
-          cast[ptr UncheckedArray[uint8]](p.at), 0, p.len - 1))
+      done = done and f.appendRun(p)
     done = syncFile(f) and done
     f.close()
     f = nil

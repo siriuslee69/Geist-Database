@@ -38,9 +38,12 @@ type
   IntegrityReport* {.role: truthState.} = object
     ## ok: every batch matched. batches: how many were checked.
     ## problems: one readable line per failure.
+    ## notes: what could not be checked although nothing is wrong (a store that is
+    ##   not sealed has no digests of its batches).
     ok*: bool
     batches*: int
     problems*: seq[string]
+    notes*: seq[string]
 
 proc clusterHashOk(dataPath: string, e: IndexEntry): bool {.role: sanitizer,
     tag: "cryptoBoundary|read|storageIo".} =
@@ -71,6 +74,7 @@ proc checkCluster(R: var IntegrityReport, dataPath: string, f: GeistFile,
   if not clusterHashOk(dataPath, f.index[at]):
     R.problems.add label & ": schema or rows do not match the index hash"
   if L.entries.len == 0:
+    R.batches = R.batches + 1
     return
   C = readCluster(dataPath, f.index[at])
   for b in sealedBatches(L, C.schema, C.rows, C.rowOffsets, C.rowCount, C.varyingRows()):
@@ -96,6 +100,7 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
   var
     g: Generation = generationPaths(dir, name, liveGeneration(dir))
     led: Answer[seq[Ledger]] = default(Answer[seq[Ledger]])
+    sealed: bool = fileExists(g.ledgerPath)
     idx: Answer[GeistFile] = default(Answer[GeistFile])
     roles: array[3, (ClusterRole, string)] = [(crEntry, "entries"), (crMeta, "meta"), (crJournal, "journal")]
     i: int = 0
@@ -103,11 +108,15 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
     checkChanges(R, g.dataPath, name, label)
   except ValueError, IOError, IndexDefect:
     R.problems.add label & " change file: " & getCurrentExceptionMsg()
-  if not fileExists(g.ledgerPath):
-    R.problems.add label & ": not sealed (no ledger), nothing to verify"
+  if not sealed and fileExists(g.keyPath):
+    R.problems.add label & ": there is a key file but no ledger, so the ledger is lost"
     return
+  if not sealed:
+    R.notes.add label & ": not sealed; its rows are held against the file's own index"
+    led = answer(newSeq[Ledger](roles.len))
   try:
-    led = readLedgerFile(g.ledgerPath)
+    if sealed:
+      led = readLedgerFile(g.ledgerPath)
     idx = readIndex(g.dataPath)
   except ValueError, IOError, IndexDefect:
     R.problems.add label & ": unreadable: " & getCurrentExceptionMsg()

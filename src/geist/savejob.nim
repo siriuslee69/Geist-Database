@@ -16,7 +16,7 @@
 ## A plan owns copies of everything it writes. So the session takes new rows and
 ## answers questions while the plan is being written, and neither waits.
 
-import std/[atomics, os]
+import std/os
 
 import runePragmas
 import ./types
@@ -33,6 +33,7 @@ import ./mirrorcopy
 import ./crypto/batch
 import ./crypto/column
 import protocols/containers/answer
+import protocols/threads/errand
 
 const
   savedRoles*: array[3, ClusterRole] = [crMeta, crJournal, crEntry]
@@ -51,7 +52,7 @@ type
     ## upTo: rows of each cluster that are on the disk once this is done.
     ## published: the whole save is the live one, even if a later step failed.
     whole*: bool
-    published*: bool
+    published*: bool           ## otter:latest one of the two ways of writing sets it
     encrypted*: bool
     baseDir*: string
     baseName*: string
@@ -74,25 +75,9 @@ type
     outcome*: Outcome
     mirrorError*: string
 
-  SaveRunObj {.role: orchestrator.} = object
-    ## One plan on another thread. started: the thread must be waited for.
-    ## over: the plan is done; `plan` may be read again.
-    plan*: SavePlan
-    over: Atomic[bool]
-    started: bool
-    when compileOption("threads"):
-      worker: Thread[ptr SaveRunObj]
-
-  SaveRun* = ref SaveRunObj
-
-proc `=destroy`(r: var SaveRunObj) {.role: actor.} =
-  ## r: a session dropped without `close` still waits, or the thread would write from
-  ## memory that is gone.
-  when compileOption("threads"):
-    if r.started:
-      joinThread(r.worker)
-      r.started = false
-  `=destroy`(r.plan)
+  SaveRun* = Errand[SavePlan, bool]
+    ## One plan on its way to the disk, beside the session (Fylgia, threads/errand).
+    ## `bag` is the plan; it may be read again once `finish` came back.
 
 proc verifyGeneration*(baseDir, baseName: string, n: uint64,
     encrypted: bool): Outcome {.role: parser,
@@ -233,27 +218,11 @@ proc runSave*(p: var SavePlan) {.role: orchestrator, tag: "db|storageIo|write",
     # Faults too: on another thread nobody else would hear of one.
     p.outcome = (false, e.msg)
 
-proc work(r: ptr SaveRunObj) {.role: orchestrator, thread, nimcall.} =
-  ## r: owned by the session, which joins this thread before it touches the plan.
-  runSave(r.plan)
-  r.over.store(true)
+proc work(p: var SavePlan): bool {.role: orchestrator, nimcall.} =
+  ## p: how it went is in `p.outcome`; the answer says the same.
+  runSave(p)
+  result = p.outcome.ok
 
 proc startSave*(p: sink SavePlan): SaveRun {.role: orchestrator.} =
-  ## p: written on another thread. Without threads it is done when this returns.
-  result = SaveRun(plan: p)
-  when compileOption("threads"):
-    result.started = true
-    createThread(result.worker, work, addr result[])
-  else:
-    work(addr result[])
-
-proc isOver*(r: SaveRun): bool {.role: parser.} =
-  ## r: written, well or not? Never waits.
-  result = r.over.load()
-
-proc waitFor*(r: SaveRun) {.role: actor.} =
-  ## r: comes back when it is written.
-  when compileOption("threads"):
-    if r.started:
-      joinThread(r.worker)
-      r.started = false
+  ## p: written beside the caller. Without threads it is done when this returns.
+  result = startErrand(p, work)

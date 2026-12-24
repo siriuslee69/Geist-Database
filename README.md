@@ -1032,11 +1032,14 @@ keyring folder) without opening it:
 
 ```text
 $ geist verify --path data/notes
-intact: 5 sealed batch(es) checked
+intact: 5 piece(s) checked
 ```
 
+A store that is not sealed is checked too, against the hashes in its own index. `verify`
+says "not sealed" as a note, and still exits with 0 when nothing is damaged.
+
 ```nim
-let r = verifyStoreIntegrity("data/notes")   # r.ok, r.batches, r.problems
+let r = verifyStoreIntegrity("data/notes")   # r.ok, r.batches, r.problems, r.notes
 ```
 
 It also checks each cluster against the index hash and that no sealed

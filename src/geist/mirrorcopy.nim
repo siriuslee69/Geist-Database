@@ -92,6 +92,16 @@ proc growOne(dir, baseDir, changePath: string, A: openArray[string]): Outcome {.
     return failed("could not write all of " & dst & " (is the disk full?)")
   result = syncDir(dir)
 
+proc tryMirror(m, baseName: string,
+    one: proc (dir: string): Outcome {.gcsafe.}): Outcome {.role: orchestrator.} =
+  ## m: one mirror folder. baseName/one: as for `forMirrors`.
+  if not dirExists(m):
+    return failed("mirror folder is not there (unplugged?): " & m)
+  try:
+    result = one(m / baseName)
+  except CatchableError as e:
+    result = failed(m & ": " & e.msg)
+
 proc forMirrors(M: openArray[string], baseName: string,
     one: proc (dir: string): Outcome {.gcsafe.}): Outcome {.
     role: orchestrator.} =
@@ -100,13 +110,7 @@ proc forMirrors(M: openArray[string], baseName: string,
   var got: Outcome = succeeded()
   result = succeeded()
   for m in M:
-    if not dirExists(m):
-      got = failed("mirror folder is not there (unplugged?): " & m)
-    else:
-      try:
-        got = one(m / baseName)
-      except CatchableError as e:
-        got = failed(m & ": " & e.msg)
+    got = tryMirror(m, baseName, one)
     if not got.ok and result.ok:
       result = got
 

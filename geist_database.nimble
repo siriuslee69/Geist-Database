@@ -133,7 +133,7 @@ task checkModular, "Prove the storage half builds with no network stack":
   for p in ["submodules/Fylgia-Utils/src", "submodules/Tyr-Crypto/src",
             "submodules/Eir-CompressionAndECC/src", "submodules/SIMD-Nexus/src",
             "submodules/Rune-Pragmas/meta", "submodules/Var-Invariants/src",
-            "submodules/nimsimd/src"]:
+            "submodules/nimsimd/src", "submodules/Mani-Authentication/src"]:
     if dirExists(p):
       paths = paths & " --path:" & p
   exec "nim c -r --skipProjCfg --skipParentCfg --mm:orc --threads:on " &

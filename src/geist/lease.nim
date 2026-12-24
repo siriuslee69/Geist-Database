@@ -175,6 +175,14 @@ proc dropLockFile(path: string, pid: int) {.role: dataWriter,
   except CatchableError:
     discard
 
+proc calmDown() {.role: helper.} =
+  ## Every routine that finds the error mark set returns at once, half done. A program
+  ## that ends BECAUSE of an error runs its exit handlers with the mark still set: the
+  ## handler below read an answer nobody had filled in, crashed, and left its lock file.
+  ## Nim has no routine for it; the mark is `nimErrorFlag` in its system/excpt.nim.
+  when compileOption("exceptions", "goto"):
+    {.emit: "*nimErrorFlag() = NIM_FALSE;".}
+
 proc releaseHeldLeases() {.role: actor, noconv.} =
   ## Every lease this process still holds, released as it exits.
   ##
@@ -182,6 +190,7 @@ proc releaseHeldLeases() {.role: actor, noconv.} =
   ## Without this the lock file outlives the process and the next writer
   ## waits out the staleness window for a program that is already gone --
   ## a self-inflicted outage after a typo.
+  calmDown()
   withLock leases.lock:
     {.gcsafe.}:
       for held in leases.claims:
