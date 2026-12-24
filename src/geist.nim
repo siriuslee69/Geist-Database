@@ -7,7 +7,8 @@
 ##   var db = openGeist[Note]("data/notes", appConfig())
 ##   db.put(Note(title: "hello"))
 ##   echo db.find("title", "hello")
-##   db.save()
+##   db.save()          # waits until it is on the disk
+##   db.saveSoon()      # does not wait; waitSaved() says how it went
 ##   db.close()
 ##
 ## Encrypted, with change following:

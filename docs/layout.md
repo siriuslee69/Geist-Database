@@ -34,7 +34,8 @@ Bifrost removed from the search path. Within the library, the facade
   group            modules                        job
   ---------------  -----------------------------  -----------------------------
   data on disk     store, row, format, sidecar,   the packed-row file format,
-                   durable, lease, backup         swapping generations safely
+                   durable, lease, backup,        swapping generations safely,
+                   changefile, savejob            appending, saving on a thread
   rows by id       rowid, mapper, dynamic, row    identity and typed access
   encryption       keys, keystore, keyring,       sealed batches, key files,
                    crypto/*, secrets, seal        several stores with own keys
@@ -61,6 +62,7 @@ fails `nimble checkModular`.
      |        |
      |        +-- session     open generation, check the lease
      |        +-- store       read the clusters
+     |        +-- changefile  add the rows saved after them
      |        +-- crypto/*    open sealed batches, if any
      |
      +-- cli/common     print rows (show)

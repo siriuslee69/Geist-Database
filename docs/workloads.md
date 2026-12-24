@@ -184,8 +184,9 @@ Two more that are about memory rather than the wire:
      openArray[uint8]; getSidecar returns one ByteSeq. A 5 GB object
      needs 5 GB of RAM, plus a copy. No chunked path exists.
 
-  7  a save rewrites the whole store. The practical database size is
-     therefore bounded by RAM, and write cost grows with the database.
+  7  a session holds all rows in RAM, so RAM bounds the database size.
+     Write cost does not grow with it: a save appends the new rows, and
+     the store is rewritten only once as much was appended as it holds.
 ```
 
 Where ceiling 4 comes from, since it is the surprising one:
@@ -286,7 +287,7 @@ Three independent blockers, none of them a setting:
 ```text
   1. putSidecar / getSidecar hold the whole object in RAM (ceiling 6)
   2. one transfer tops out at ~78 MB (ceiling 4)
-  3. a save rewrites the whole store (ceiling 7)
+  3. a session holds every row in RAM (ceiling 7)
 ```
 
 `bulkConfig` is still worth having: it is correct for many-megabyte

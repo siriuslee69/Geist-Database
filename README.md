@@ -92,11 +92,14 @@ knows the schema knows every offset.
   -------
   store root      a FOLDER. The unit you back up, copy or delete.
   generation      one complete, immutable version of the store, numbered.
-                  Saving writes generation N+1 and never touches N.
+                  A WHOLE save writes generation N+1 and never touches N.
+  change file     the rows saved since that whole save, one record per
+                  save, added at the end. Most saves only write here.
   manifest        the file named `current`. Its whole content is the live
                   generation number in decimal, e.g. "4\n".
   artifact set    the files of one generation that must travel together:
-                  .ge1st always, plus .keys and .ledger when sealed.
+                  .ge1st always, plus .keys and .ledger when sealed,
+                  plus .tail once something was saved after it.
   cluster         one region of a generation file holding rows of ONE
                   kind. A file has several; only crEntry holds your rows.
   cluster index   a fixed-size table at the front of the file, one 76-byte
@@ -242,6 +245,7 @@ The folder is the unit. Look inside one after a few writes:
 $ ls -a data/notes
 current            <- names the live generation
 main.ge1st.g4      <- generation 4: the data
+main.tail.g4       <- the rows saved after it (the change file)
 main.ge1st.g3      <- generation 3: kept until 4 has survived a clean cycle
 main.ge1st.b1      <- backup rotation slots
 main.ge1st.b2
@@ -379,8 +383,25 @@ $ geist --path data/notes --json list
 discard db.save()
 ```
 
-Nothing is ever overwritten in place. A save publishes a whole new
-generation and switches one pointer:
+Rows that are saved are never overwritten. There are two kinds of save, and
+Geist picks one by itself:
+
+```text
+  main.ge1st.g7   the whole store, as of the last WHOLE save
+  main.tail.g7    ┌──────┬──────────┬──────────┐
+                  │ head │ save 1   │ save 2   │ ◀── an ordinary save adds its new rows here
+                  └──────┴──────────┴──────────┘
+```
+
+An ordinary save writes only the rows since the last one, so its cost depends on
+what is new and not on how large the store is. A whole save starts anew when:
+
+- the store's file is smaller than `appendFrom` (256 KiB): writing it whole is as cheap
+- the change file would grow larger than the store's file
+- rows were moved (`compact`), or the password or the keys changed
+- a column copy (1.8) is due, or a backup that has waited a day
+
+A whole save publishes a new generation and switches one pointer:
 
 ```text
   readers still on generation N
@@ -395,7 +416,53 @@ generation and switches one pointer:
 ```
 
 A crash at any step costs at most the rows since the last save. A reader
-holding N never sees a half-written N+1.
+holding N never sees a half-written N+1. A record of the change file that was cut
+short is left out at the next open, and the next writer cuts it off.
+
+### Saving without waiting
+
+`save` comes back when the rows are on the disk. `saveSoon` comes back at once; the
+save runs on another thread, and rows can be put and read meanwhile:
+
+```nim
+discard db.put(Note(noteId: 4, title: "typed while saving", body: ""))
+discard db.saveSoon()          # starts, does not wait
+echo db.saving()               # true while it runs
+db.waitSaved().orRaise(IOError)   # waits; says how it went
+```
+
+A `saveSoon` during a running save starts nothing new: the next save takes all rows
+that came in between. A save that failed is told by the next `put`, `save` or
+`waitSaved`, and its rows still count as unsaved. `close` waits for a running save.
+One session belongs to one thread, as before; only the writing happens elsewhere.
+
+### The change file, byte for byte
+
+Numbers are stored lowest byte first.
+
+```text
+  the head, once                       a record, one per save
+  at   bytes  what                     at   bytes  what
+  ──   ─────  ──────────────────       ──   ─────  ─────────────────────────────────
+   0     8    "GTAIL001"                0     8    "GEISTREC"
+   8    32    which whole save this     8     8    bytes of the body
+              file belongs to          16     1    cluster (the role byte of 1.6)
+  40     8    zero                     17     1    cipher, 0 = the body is not sealed
+                                       18     2    zero
+                                       20     4    rows in this record
+                                       24     4    position of the first of them
+                                       28    28    zero
+                                       56    16    salt, random, new for every record
+                                       72     8    check of the 72 bytes before
+                                       80     …    body: next row id 8 │ length of each
+                                                   row, 4 each │ the rows
+                                        …    32    digest: BLAKE3(the digest before this
+                                                   one │ record head │ body)
+                                        …    32    tag, made with the key; zero if plain
+```
+
+Each digest holds the one before it, so a record cannot be taken out, doubled or moved.
+`geist verify` checks the digests without a password.
 
 **One writer per folder.** The lock file answers "is another program
 writing?"; an in-process list answers "is another open handle in this
@@ -1521,6 +1588,8 @@ happens; each has one key in `[runtime.write]` (every store) or
   WHERE else?                 mirrors, mirrorRequired               ["/mnt/archive/geist"]
   how many OLD saves stay?    copies, backupEverySeconds,           5  (0 = replace)
                               backupEveryWrites
+  only what is NEW, or all?   appendFrom                            262144 (-1 = always all)
+  may a put WAIT for it?      background                            true = no (interval mode)
 ```
 
 ```toml
@@ -1541,7 +1610,8 @@ copies = 0
 var db = openSession[Login]("data/logins", "logins", configFor("logins"))
 ```
 
-**A save never writes over the live file.**
+**A save never writes over saved rows.** An ordinary save adds to the change file
+(1.4). A whole save goes like this:
 
 ```text
   1. write   notes.ge1st.g8        a new file, invisible to readers
@@ -1551,7 +1621,10 @@ var db = openSession[Login]("data/logins", "logins", configFor("logins"))
   5. mirror  the same files into <mirror>/notes, `current` last
 ```
 
-A crash in any step leaves the last whole save. A mirror folder that is not there
+Old saves (`.b1` …) are copies of whole files, so they are made at whole saves; one that
+is due asks for a whole save when the last is over a day old.
+
+A crash in any step leaves everything that was saved before. A mirror folder that is not there
 (an unplugged drive) is never created; the save says why in `mirrorError`, and
 fails only with `mirrorRequired = true`.
 
@@ -1571,8 +1644,8 @@ for s in snapshots("data/logins"): echo s.number, " ", s.message
 ```
 
 There is one line of snapshots and no branches: a version-control program built
-on Geist keeps its own branch names and points them at snapshot numbers. Each save
-still writes the whole store; writing only the change is in agents/TODO.md.
+on Geist keeps its own branch names and points them at snapshot numbers. The change
+file is copied into the snapshot, because the live one goes on growing.
 
 ## For contributors
 
@@ -1660,6 +1733,13 @@ after a failed write.
                                                        copy is refused on purpose
   "unknown key" from a settings file                   a typo. The error names the key and the
                                                        section; an unknown key is never ignored
+  "its last N bytes are no whole save" (verify)        the power went off during a save. The rows
+                                                       before it are fine; the next writer cuts it
+                                                       off and keeps the bytes in `.tail.gN.cut`
+  a large value is missing after a power cut           values in `.geist-sidecar` are only safe
+                                                       once `save` said ok, like the rows
+  an older Geist refuses the folder (format 5)         it holds, or once held, a change file.
+                                                       Update that program
   "a password is needed" on keys                       the key folder is sealed with the password;
                                                        pass --password-file
 ```

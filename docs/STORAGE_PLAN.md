@@ -23,7 +23,8 @@ constant pretending to be a policy.
 
 **(verified)** `openSessionWithSchema` calls `readCluster` for meta,
 journal and entries, and `readCluster` reads every row into memory.
-`save()` re-serialises the whole file as a new generation.
+`save()` appends the new rows to a change file, and re-serialises the whole
+file as a new generation only now and then (README 1.4).
 
 So Geist is still an **all-in-RAM database with a seekable format it does
 not use** in the session path. `readRowAt`, `seekFixedColumn`,
@@ -88,7 +89,7 @@ it stores.
 ### P1 — Rare-write (the new default)
 
 Variable-width cells with a `u16` length prefix, null bitmap at the head
-of each row, whole-file rewrite on save, previous generation retained by
+of each row, append on save with a whole-file rewrite now and then, previous generation retained by
 the existing `.b1/.b2/.b3` rotation.
 
 No free list. No compactor. No fragmentation. No padding. Deleting a row

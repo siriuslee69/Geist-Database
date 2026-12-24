@@ -24,16 +24,23 @@ An item that is done is removed here and named in PROGRESS.md.
   needs: nobody
   plan: part of the login-factors work: accounts.nim becomes the one store, with factor records from Heimdall; "server sees the password" becomes one factor kind (for web forms and SMTP/IMAP logins), not a second store.
 
-- [ ] Every save writes the whole store again; there is no writing of only what changed (delta).
-  why: a large store that takes a few rows a second rewrites all of it at each save; on an SSD that is wear, on a slow disk it is time. Snapshots link whole saves, so they cost a full copy each once the store moves on.
-  start: grep -n "write .gN+1" src/geist/sessioncore.nim
-  done when: a save appends only the new rows to a change file beside the last full save, a full save is written every N change files or bytes ([runtime.write] fullEvery...), opening replays the change files, and test_full_disk + test_write_controls still pass with a crash in each step.
-  needs: nobody
-  plan: the box log (boxlog.nim) already appends and replays; give a table store the same shape: base file + appended sealed batches, compacted into a new base. Snapshots then link the base and keep the change files, which makes them cheap (the shape a Nim git needs: content-addressed bases, small deltas).
-
 - [ ] A program that stops on an error that escaped `openSession` crashes once more while exiting (SIGSEGV in releaseHeldLeases -> dropLockFile).
   why: the exit shows a second, confusing crash after the real error; the lock file may stay behind until its staleness window ends.
   start: open a folder that holds data but no geist.version, let the IOError escape main; see the trace end in lease.nim releaseHeldLeases
   done when: the same program ends with only the IOError and no lock file is left.
   needs: nobody
   plan: check whether a claim is registered before the open fails and its strings are freed before the exit proc runs; register the claim only after the open succeeded, or copy the path into the shared registry.
+
+- [ ] BLAKE3 in Tyr uses the wide CPU instructions only when the build says `-d:avx2`.
+  why: hashing is the largest part of a whole save (about 520 MB/s now); AES and ChaCha20 already pick them while running.
+  start: ../Tyr-Crypto/src/tyr/hashes/blake3/blake3.nim, `when defined(avx2)`
+  done when: `geistHash(hkBlake3, ..)` of 20 MB takes under 15 ms in a build without flags.
+  needs: nobody
+  plan: the same run-time choice as Tyr's cpu ways of AES-256 (commit eb62e91), then move the pin here.
+
+- [ ] `geist verify` says DAMAGED for a store that is simply not sealed.
+  why: a healthy plain store looks broken, and a script that reads the exit code thinks so too.
+  start: geist --path <a plain store> verify
+  done when: a plain store says "not sealed, N records checked" and exits 0; a damaged change file still exits 1.
+  needs: nobody
+  plan: in verify.nim give IntegrityReport a list of notes beside `problems`, and put "not sealed" there.

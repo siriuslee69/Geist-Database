@@ -99,6 +99,10 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
     idx: Answer[GeistFile] = default(Answer[GeistFile])
     roles: array[3, (ClusterRole, string)] = [(crEntry, "entries"), (crMeta, "meta"), (crJournal, "journal")]
     i: int = 0
+  try:
+    checkChanges(R, g.dataPath, name, label)
+  except ValueError, IOError, IndexDefect:
+    R.problems.add label & " change file: " & getCurrentExceptionMsg()
   if not fileExists(g.ledgerPath):
     R.problems.add label & ": not sealed (no ledger), nothing to verify"
     return
@@ -120,10 +124,6 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
     except ValueError, IOError, IndexDefect:
       R.problems.add label & " " & roles[i][1] & ": unreadable: " & getCurrentExceptionMsg()
     i = i + 1
-  try:
-    checkChanges(R, g.dataPath, name, label)
-  except ValueError, IOError, IndexDefect:
-    R.problems.add label & " change file: " & getCurrentExceptionMsg()
 
 proc verifyStoreIntegrity*(path: string): IntegrityReport {.role: orchestrator,
     tag: "appApi|cryptoBoundary|read|storageIo".} =

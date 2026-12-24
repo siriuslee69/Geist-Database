@@ -1,4 +1,35 @@
-Commit Message: settingsOf(path, table) replaces rubricOf and runtimeOf
+Commit Message: Saves write only the new rows, and can run beside the session
+
+## 2026-12-24 Saves: only what is new, on all cores, without waiting
+
+```text
+  what                                      where                          check
+  ----------------------------------------  -----------------------------  ---------------------
+  a save appends its new rows               changefile.nim, savejob.nim    test_change_file (10)
+  saveSoon / waitSaved, interval saves on   savejob.nim, sessioncore.nim   test_save_beside (4)
+    another thread
+  sealing on all cores; a sealed row over   crypto/spread.nim, cipher.nim  test_crypto_batch (15)
+    8 MiB no longer crashes
+  large values wait for the disk together,  sidecar.nim                    test_save_beside
+    at the save, not one by one at the put
+  seek, search, observe, verify, mirrors,   seek.nim, observe.nim, ...     test_change_file
+    snapshots, column copy, CLI read it
+```
+
+Measured, 10,000 rows of 2 KB (20 MB), release build, one run each:
+
+```text
+                        plain, before   plain, now   sealed, before   sealed, now
+  20 saves of one row        24.43 s       0.15 s          31.52 s        0.15 s
+  slowest put while a save runs     -      0.41 ms               -        0.71 ms
+```
+
+Problem: a store that takes a row a second rewrote all of itself each time. Fix: the log's
+new rows go to a change file that is chained to its whole save. Worked.
+Problem: the row writers of a session hold copies of its sidecar store, so a list of unsaved
+payloads in it was lost. Fix: all copies share one list (`ref`). Worked.
+
+Checked: 50 test files, 584 OK; all 8 examples run.
 
 ## 2026-12-23 One way to say that it did not work
 

@@ -143,6 +143,14 @@ suite "change file":
           seen = seen + 1
         p = p + (if sealed: whole.len div 5 else: 5)
       check seen > 0
+      if not sealed:
+        # no ledger is told as before; damage in the change file is told beside it
+        writeFile(path, whole)
+        check verifyStoreIntegrity(root).problems.len == 1
+        var raw = whole
+        raw[200] = char(uint8(raw[200]) xor 1'u8)
+        writeFile(path, raw)
+        check verifyStoreIntegrity(root).problems.len == 2
       if sealed:
         writeFile(path, whole)
         check verifyStoreIntegrity(root).ok
