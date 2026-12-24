@@ -140,15 +140,15 @@ proc keepPrivate(path: string, private: bool) {.role: dataWriter,
       setFilePermissions(path, {fpUserRead, fpUserWrite})
 
 type
-  Bytes* = tuple[at: ptr uint8, len: int]
-    ## Bytes that belong to somebody else, who keeps them until the write is done.
+  ByteRun* = tuple[at: ptr uint8, len: int]
+    ## ByteRun that belong to somebody else, who keeps them until the write is done.
 
-proc bytesOf*(A: openArray[uint8]): Bytes {.role: helper, inline.} =
+proc bytesOf*(A: openArray[uint8]): ByteRun {.role: helper, inline.} =
   ## A: named by its place, not copied.
   if A.len > 0:
     result = (unsafeAddr A[0], A.len)
 
-proc writeDurable*(path: string, P: openArray[Bytes], private: bool = false): tuple[
+proc writeDurable*(path: string, P: openArray[ByteRun], private: bool = false): tuple[
     ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =
   ## path: destination, created or truncated.
   ## P: pieces written one behind the other, flushed and fsynced before this returns.

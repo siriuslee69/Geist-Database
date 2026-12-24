@@ -263,7 +263,7 @@ proc writeGeistFile*(path: string, C: openArray[ClusterBuild],
       clusterCount: uint32(C.len), generation: generation))
     schemas: seq[ByteSeq] = newSeq[ByteSeq](C.len)
     auxes: seq[ByteSeq] = newSeq[ByteSeq](C.len)
-    P: seq[Bytes] = @[default(Bytes)]
+    P: seq[ByteRun] = @[default(ByteRun)]
     e: IndexEntry = default(IndexEntry)
     cursor: uint64 = uint64(headerBytes + C.len * indexEntryBytes)
   for i in 0 ..< C.len:
