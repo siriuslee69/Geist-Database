@@ -2,84 +2,59 @@
 ## Spread <- many equal pieces of work, on as many cores as they are worth
 ## ---------------------------------------------------------------------
 ##
-##   pieces   0 1 2 3 4 5 6 7 …
-##              │ │ │
-##   core A ◀──┘ │ │        each core takes the next piece nobody has taken,
-##   core B ◀────┘ │        so a slow piece holds up one core, not all
-##   core C ◀──────┘
+##   pieces   0 1 2 3 4 5 6 7      3 cores are worth it:
+##            │ │ │ │ │ │ │ │        core A   0 3 6
+##            A B C A B C A B        core B   1 4 7
+##                                   core C   2 5
 ##
-## Starting a thread costs about 30 microseconds. Work under `worthBytes` for each
-## thread is done where it is.
+## The threads are Fylgia's (threads/auto_thread.nim): one budget for the whole program,
+## FYLGIA_THREADS caps it, and work inside a piece finds the cores taken and stays put.
+## What this adds is the question whether a thread is worth its start (about 30
+## microseconds): one is asked for per `worthBytes` of work.
 
-import std/[atomics, cpuinfo]
+import std/[atomics, strutils]
 
 import runePragmas
+import protocols/threads/auto_thread
 
 const
   worthBytes* = 256 * 1024
     ## Bytes a thread must have to do before it is started.
-  mostThreads* = 16
 
 type
   PieceWork* = proc (env: pointer, i: int) {.nimcall, gcsafe.}
     ## env: what the work needs, owned by the caller. i: which piece.
 
-  Shared {.role: truthState.} = object
-    ## next: the first piece nobody has taken. stopped: a piece failed.
-    ## err: why, written by the first one that failed. wasValue: it was a ValueError.
-    next: Atomic[int]
-    stopped: Atomic[bool]
-    failedOnce: Atomic[bool]
-    count: int
+  Shares {.role: preparedData.} = object
+    ## count pieces dealt out to `hands`. wasValue: one was refused with a ValueError.
+    count, hands: int
     run: PieceWork
     env: pointer
-    err: string
-    wasValue: bool
+    wasValue: Atomic[bool]
 
-var
-  spreading {.threadvar.}: bool
-    ## This thread is doing pieces already. Work inside a piece is not spread again:
-    ## the cores are taken.
-
-proc work(s: ptr Shared) {.role: orchestrator, thread, nimcall.} =
-  ## s: pieces taken one after the other until none is left.
+proc workShare(p: pointer, hand: int) {.role: orchestrator, nimcall, gcsafe.} =
+  ## p: the shares. hand: whose pieces: hand, hand + hands, hand + 2 * hands …
   var
-    i: int = s.next.fetchAdd(1)
-    before: bool = spreading
-  spreading = true
-  while i < s.count and not s.stopped.load():
+    s: ptr Shares = cast[ptr Shares](p)
+    i: int = hand
+  while i < s.count:
     try:
       s.run(s.env, i)
-    except CatchableError as e:
-      if not s.failedOnce.exchange(true):
-        s.err = e.msg
-        s.wasValue = e of ValueError
-      s.stopped.store(true)
-    i = s.next.fetchAdd(1)
-  spreading = before
+    except ValueError as e:
+      s.wasValue.store(true)
+      raise e
+    i = i + s.hands
 
 proc spread*(count, bytes: int, env: pointer, run: PieceWork) {.role: orchestrator.} =
   ## count: how many pieces. bytes: how much all of them handle together.
   ## Comes back when every piece is done. When one failed, the first reason is raised
-  ## here: as a ValueError if it was one, else as an IOError.
+  ## here: as a ValueError if one was, else as an IOError.
   var
-    s: Shared
-    n: int = min(min(mostThreads, countProcessors()), min(count, bytes div worthBytes))
-  s.count = count
-  s.run = run
-  s.env = env
-  when compileOption("threads"):
-    if n > 1 and not spreading:
-      var T: seq[Thread[ptr Shared]] = newSeq[Thread[ptr Shared]](n - 1)
-      for i in 0 ..< n - 1:
-        createThread(T[i], work, addr s)
-      work(addr s)
-      joinThreads(T)
-    else:
-      work(addr s)
-  else:
-    work(addr s)
-  if s.stopped.load() and s.wasValue:
-    raise newException(ValueError, s.err)
-  if s.stopped.load():
-    raise newException(IOError, s.err)
+    s: Shares = Shares(count: count, hands: max(1, min(count, bytes div worthBytes)),
+      run: run, env: env)
+    E: seq[string] = runIndexed(s.hands, workShare, addr s)
+    why: string = E.join("\n").strip().splitLines()[0]
+  if why.len > 0 and s.wasValue.load():
+    raise newException(ValueError, why)
+  if why.len > 0:
+    raise newException(IOError, why)
