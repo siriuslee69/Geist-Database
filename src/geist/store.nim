@@ -47,11 +47,19 @@ type
     externalised*: uint32
     truncatedIn*: seq[FieldName]
 
+  Added* {.role: preparedData.} = object
+    ## What a change file adds to one cluster (changefile.nim). mark: the digest of its
+    ## last record, so a follower sees that something came.
+    rows*: uint32
+    mark*: ByteSeq
+
   GeistFile* {.role: truthState, tag: "db|storageIo|types".} = object
     ## The parsed shape of a file. `index` alone answers "what changed".
     header*: FileHeader
     index*: seq[IndexEntry]
     indexBytes*: int
+    ## added: filled by `observe`; `readIndex` reads only the whole file.
+    added*: array[ClusterRole, Added]
 
 proc initClusterBuild*(role: ClusterRole, mode: ClusterMode, s: Schema,
     store: SidecarStore = SidecarStore(), schemaId: uint16 = 0'u16,
@@ -97,6 +105,25 @@ proc varyingRows*(C: ClusterBuild): bool {.role: parser, inline,
   ## caller never picks it, so it can never disagree with the columns.
   result = not C.schema.isDense()
 
+proc keepRow(C: var ClusterBuild, A: openArray[uint8]): uint32 {.role: dataWriter,
+    tag: "db|storageIo|write".} =
+  ## C/A: the one place a row joins a cluster -> its position.
+  ## The offset table exists only when rows vary; a dense schema keeps its arithmetic
+  ## addressing and pays nothing for it. Its entries are 4 bytes, which is why a
+  ## cluster ends at 4 GiB: refused here, before a position could wrap around.
+  if C.varyingRows() and int64(C.rows.len) + int64(A.len) > int64(high(uint32)):
+    raise newException(IOError, "a cluster holds at most 4 GiB of rows, and this row " &
+      "would pass that. Let large values leave their rows (sidecars), or use a second store")
+  if C.varyingRows() and C.rowOffsets.len == 0:
+    C.rowOffsets.add 0'u32
+  C.rows.add A
+  if C.varyingRows():
+    C.rowOffsets.add uint32(C.rows.len)
+  result = C.rowCount
+  C.rowCount = C.rowCount + 1'u32
+  if C.mode == cmChained:
+    C.chainHash = chainStep(C.chainHash, A, C.chainHashKind)
+
 proc addRow*[T: object](C: var ClusterBuild, x: T): uint32 {.
     role: dataWriter, tag: "appApi|db|storageIo|write",
     discardable.} =
@@ -119,20 +146,7 @@ proc addRow*[T: object](C: var ClusterBuild, x: T): uint32 {.
     if not (built.truncatedIn[i] in C.truncatedIn):
       C.truncatedIn.add built.truncatedIn[i]
     i = i + 1
-  # The offset table exists only when rows vary. A dense schema keeps its
-  # arithmetic addressing and pays nothing for it.
-  if C.varyingRows() and C.rowOffsets.len == 0:
-    C.rowOffsets.add 0'u32
-  i = 0
-  while i < built.data.len:
-    C.rows.add built.data[i]
-    i = i + 1
-  if C.varyingRows():
-    C.rowOffsets.add uint32(C.rows.len)
-  result = C.rowCount
-  C.rowCount = C.rowCount + 1'u32
-  if C.mode == cmChained:
-    C.chainHash = chainStep(C.chainHash, built.data, C.chainHashKind)
+  result = C.keepRow(built.data)
 
 proc addRowBytes*(C: var ClusterBuild, A: openArray[uint8]): uint32 {.
     role: dataWriter, tag: "appApi|db|storageIo|write",
@@ -149,23 +163,11 @@ proc addRowBytes*(C: var ClusterBuild, A: openArray[uint8]): uint32 {.
   ##
   ##   dense schema   -> the row must be exactly rowBytes wide
   ##   varying schema -> any width; the offset table records where it ended
-  var
-    i: int = 0
   if not C.varyingRows() and A.len != int(C.schema.rowBytes()):
     raise newException(ValueError,
       "row is " & $A.len & " B but this dense schema needs " &
       $C.schema.rowBytes() & " B")
-  if C.varyingRows() and C.rowOffsets.len == 0:
-    C.rowOffsets.add 0'u32
-  while i < A.len:
-    C.rows.add A[i]
-    i = i + 1
-  if C.varyingRows():
-    C.rowOffsets.add uint32(C.rows.len)
-  result = C.rowCount
-  C.rowCount = C.rowCount + 1'u32
-  if C.mode == cmChained:
-    C.chainHash = chainStep(C.chainHash, A, C.chainHashKind)
+  result = C.keepRow(A)
 
 proc rowSpan*(C: ClusterBuild, i: uint32): tuple[at: int, len: int] {.
     role: parser, tag: "appApi|db|read".} =
@@ -191,14 +193,8 @@ proc rowSpan*(C: ClusterBuild, i: uint32): tuple[at: int, len: int] {.
 proc rowBytesAt*(C: ClusterBuild, i: uint32): ByteSeq {.role: parser,
     tag: "appApi|db|read".} =
   ## C/i: one stored row's bytes, whichever addressing applies.
-  var
-    span: tuple[at: int, len: int] = (0, 0)
-    j: int = 0
-  span = C.rowSpan(i)
-  result = newSeq[uint8](span.len)
-  while j < span.len:
-    result[j] = C.rows[span.at + j]
-    j = j + 1
+  var span: tuple[at: int, len: int] = C.rowSpan(i)
+  result = @(C.rows.toOpenArray(span.at, span.at + span.len - 1))
 
 proc rowAt*(C: ClusterBuild, i: uint32): Row {.role: parser,
     tag: "appApi|db|read".} =
@@ -234,18 +230,6 @@ proc decodeOffsets*(A: openArray[uint8]): seq[uint32] {.role: parser,
     result.add A.readU32Le(4 + i * 4)
     i = i + 1
 
-proc encodeCluster(C: ClusterBuild): tuple[body: ByteSeq, schemaBytes: int] {.
-    role: encryptor, tag: "codecBoundary|db|write".} =
-  ## C: cluster serialised as `schema block | rows`.
-  ## When the schema is not dense the rows vary in length and their offset
-  ## table travels in the auxiliary region (see `IndexEntry.auxAt`).
-  var
-    sch: ByteSeq = @[]
-  sch = encodeSchema(C.schema)
-  result.schemaBytes = sch.len
-  result.body = sch
-  result.body.add(C.rows)
-
 proc auxRegion(C: ClusterBuild): ByteSeq {.role: helper,
     tag: "codecBoundary|db|write".} =
   ## C: cluster whose auxiliary region is returned.
@@ -269,63 +253,39 @@ proc writeGeistFile*(path: string, C: openArray[ClusterBuild],
   ## path: destination file.
   ## C: clusters written in order; index order is file order.
   ## generation: bumped by the key lifecycle on every rekey.
+  ##
+  ##   header │ index │ schema │ rows │ offsets │ schema │ rows │ offsets │ …
+  ##
+  ## The rows go from the clusters to the file as they lie there. Only the small
+  ## pieces around them are made here, so saving a store of 1 GiB takes no second GiB.
   var
-    header: FileHeader = default(FileHeader)
-    index: seq[IndexEntry] = @[]
-    bodies: seq[ByteSeq] = @[]
-    auxes: seq[ByteSeq] = @[]
-    aux: ByteSeq = @[]
+    head: ByteSeq = encodeHeader(FileHeader(version: geistFormatVersion,
+      clusterCount: uint32(C.len), generation: generation))
+    schemas: seq[ByteSeq] = newSeq[ByteSeq](C.len)
+    auxes: seq[ByteSeq] = newSeq[ByteSeq](C.len)
+    P: seq[Bytes] = @[default(Bytes)]
     e: IndexEntry = default(IndexEntry)
-    enc: tuple[body: ByteSeq, schemaBytes: int] = (default(ByteSeq), 0)
-    base: uint64 = 0'u64
-    cursor: uint64 = 0'u64
-    buf: ByteSeq = @[]
-    fs: FileStream = nil
-    i: int = 0
-  header.version = geistFormatVersion
-  header.clusterCount = uint32(C.len)
-  header.generation = generation
-  base = uint64(headerBytes + C.len * indexEntryBytes)
-  cursor = base
-  while i < C.len:
-    enc = encodeCluster(C[i])
-    bodies.add enc.body
-    e = IndexEntry()
-    e.role = C[i].role
-    e.mode = C[i].mode
-    e.schemaId = C[i].schemaId
-    e.rowCount = C[i].rowCount
+    cursor: uint64 = uint64(headerBytes + C.len * indexEntryBytes)
+  for i in 0 ..< C.len:
+    schemas[i] = encodeSchema(C[i].schema)
+    auxes[i] = auxRegion(C[i])
     # rowBytes = 0 declares "rows are variable length, consult the offset
     # table". A dense schema writes its real width, so a reader can tell
     # the two apart from the index alone without loading anything.
-    e.rowBytes = C[i].schema.rowBytes()
-    e.at = cursor
-    e.len = uint64(enc.body.len)
-    cursor = cursor + uint64(enc.body.len)
-    e.auxAt = cursor
-    aux = auxRegion(C[i])
-    auxes.add aux
-    e.auxLen = uint64(aux.len)
-    cursor = cursor + e.auxLen
-    # Index hash: a change detector for observers, and the value
-    # `changedClusters` compares. Full width because a collision here would
-    # let a modified cluster pass as unchanged.
-    e.hash = geistHash(C[i].indexHashKind, enc.body, fullDigestBytes)
-    index.add e
-    i = i + 1
-  buf = encodeHeader(header)
-  i = 0
-  while i < index.len:
-    buf.add(encodeIndexEntry(index[i]))
-    i = i + 1
-  i = 0
-  while i < bodies.len:
-    buf.add(bodies[i])
-    buf.add(auxes[i])
-    i = i + 1
+    # The hash is a change detector for observers, and the value `changedClusters`
+    # compares. Full width, because a collision would let a change pass unseen.
+    e = IndexEntry(role: C[i].role, mode: C[i].mode, schemaId: C[i].schemaId,
+      rowCount: C[i].rowCount, rowBytes: C[i].schema.rowBytes(), at: cursor,
+      len: uint64(schemas[i].len + C[i].rows.len), auxLen: uint64(auxes[i].len),
+      hash: geistHashOf(C[i].indexHashKind, schemas[i], C[i].rows))
+    e.auxAt = e.at + e.len
+    cursor = e.auxAt + e.auxLen
+    head.add(encodeIndexEntry(e))
+    P.add([bytesOf(schemas[i]), bytesOf(C[i].rows), bytesOf(auxes[i])])
+  P[0] = bytesOf(head)
   # Durable, not merely written: this file is one third of a generation and
   # the manifest is about to promise all three are on disk. See durable.nim.
-  result = writeDurable(path, buf)
+  result = writeDurable(path, P)
 
 proc stampGeneration*(path: string, n: uint64): Outcome {.role: dataWriter,
     tag: "db|storageIo|write".} =
@@ -517,11 +477,17 @@ proc changedClusters*(before, after: GeistFile): seq[int] {.role: parser,
   var
     i: int = 0
   while i < after.index.len:
-    if i >= before.index.len:
-      result.add i
-      i = i + 1
-      continue
-    if before.index[i].rowCount != after.index[i].rowCount or
-        before.index[i].hash != after.index[i].hash:
+    if i >= before.index.len or
+        before.index[i].rowCount != after.index[i].rowCount or
+        before.index[i].hash != after.index[i].hash or
+        before.added[before.index[i].role] != after.added[after.index[i].role]:
       result.add i
     i = i + 1
+
+proc rowsOf*(f: GeistFile, role: ClusterRole): uint32 {.role: parser,
+    tag: "appApi|db|read|status".} =
+  ## f/role: how many rows that cluster holds, those in the change file included.
+  var at: int = f.findIndex(role)
+  if at >= 0:
+    result = f.index[at].rowCount
+  result = result + f.added[role].rows

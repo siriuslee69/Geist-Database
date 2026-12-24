@@ -59,6 +59,7 @@ import ./types
 import ./format
 import ./row
 import ./store
+import ./changefile
 import ./keys
 import ./transposed
 import protocols/containers/answer
@@ -193,6 +194,23 @@ proc writeTransposed*(path: string, C: ClusterBuild,
 
 ## ---------------------------- freshness -----------------------------
 
+proc storedRows(dataPath: string): uint32 {.role: parser, tag: "db|read|status".} =
+  ## dataPath: a live store file. Its rows and those of the change file beside it.
+  var
+    f: GeistFile = readIndex(dataPath).orRaise(IOError)
+  f.added = changeTotals(changeIdOf(dataPath, "").orRaise(IOError))
+  result = f.rowsOf(crEntry)
+
+proc isBehind(baseDir, baseName: string, found: string): bool {.role: parser,
+    tag: "db|read|status".} =
+  ## found: a transposed file of the live generation. Were rows saved after it was made?
+  ## One that cannot be read is no use to a search either.
+  try:
+    result = openTransposed(found).orRaise(IOError).rowCount !=
+      storedRows(liveDataPath(baseDir, baseName))
+  except IOError, ValueError:
+    result = true
+
 proc transposeState*(baseDir: string,
     baseName: string = "main"): TransposeStatus {.role: parser,
     tag: "db|read|status".} =
@@ -209,7 +227,9 @@ proc transposeState*(baseDir: string,
   result.built = found.generation
   if found.path.len == 0:
     return (tsAbsent, result.live, 0'u64, "")
-  if found.generation == result.live:
+  if found.generation == result.live and isBehind(baseDir, baseName, found.path):
+    result.state = tsStale
+  elif found.generation == result.live:
     result.state = tsCurrent
   elif found.generation < result.live:
     result.state = tsStale
@@ -225,8 +245,9 @@ proc describeTransposeState*(s: TransposeState, live, built: uint64): string {.
   of tsCurrent:
     result = "current (built from generation " & $built & ")"
   of tsStale:
-    result = "STALE: built from generation " & $built & ", live is " &
-      $live & " -- searches fall back to the row scan until rebuilt"
+    result = "STALE: built from generation " & $built & ", " &
+      (if built == live: "and rows were saved after it" else: "live is " & $live) &
+      " -- searches fall back to the row scan until rebuilt"
   of tsOrphan:
     result = "orphaned: built from generation " & $built &
       ", which is newer than the live " & $live & " -- a save was rolled " &

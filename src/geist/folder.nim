@@ -185,9 +185,9 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
   except ValueError:
     result.err = folderVersionName & " names a format that is not a number"
     return
-  if format > int(geistFormatVersion):
+  if format > changeFileFormat:
     result.err = "the folder uses format " & $format & ", newer than this build " &
-      "reads (" & $int(geistFormatVersion) & "); refused"
+      "reads (" & $changeFileFormat & "); refused"
     return
   perms = parseKeyFile(readFile(files.permissions))
   if not perms.ok:
@@ -216,6 +216,12 @@ proc checkFolder*(dir: string, forWrite: bool): FolderCheck {.role: parser,
     return
   result.ok = true
 
+proc folderFormatOf(dir: string): int {.role: parser, tag: "storageIo|read".} =
+  ## dir: the format its data needs.
+  result = int(geistFormatVersion)
+  for f in walkFiles(dir / "*.tail.g*"):
+    return changeFileFormat
+
 proc writeFolderFiles*(dir: string, policy: FolderPolicy) {.role: dataWriter,
     tag: "storageIo|write".} =
   ## dir/policy: create the two folder files with the given permissions, unless
@@ -226,7 +232,7 @@ proc writeFolderFiles*(dir: string, policy: FolderPolicy) {.role: dataWriter,
   if not dirExists(dir):
     createDir(dir)
   if not fileExists(files.version):
-    pairs = @[("geist-version", "1"), ("format", $int(geistFormatVersion)),
+    pairs = @[("geist-version", "1"), ("format", $folderFormatOf(dir)),
       ("library", "2.0.0"), ("created", $getTime().toUnix())]
     writeAtomic(files.version, renderFile(pairs))
   if not fileExists(files.permissions):
@@ -460,6 +466,16 @@ proc putFolderEntry(dir, key, value: string): Outcome {.
     pairs.add (key: key, value: value)
   writeAtomic(files.version, renderFile(pairs))
   result = succeeded()
+
+proc markChangeFiles*(dir: string): Outcome {.role: dataWriter,
+    tag: "storageIo|write".} =
+  ## dir: a store folder about to get its first change file (changefile.nim). Its
+  ## version file says so from now on.
+  # otter: door reread only joins the file names; the folder is judged once, by checkFolder
+  var got: Table[string, string] = parseKeyFile(readFile(folderFilesOf(dir).version)).orReturn
+  if got.getOrDefault("format", "") == $changeFileFormat:
+    return succeeded()
+  result = putFolderEntry(dir, "format", $changeFileFormat)
 
 proc setFolderVersion*(dir, name: string, version: int): Outcome {.
     role: dataWriter, tag: "storageIo|write".} =

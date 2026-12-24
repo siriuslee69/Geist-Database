@@ -17,8 +17,8 @@
 ## ╭─ ❧ Def. 1: the file 🌊
 ##
 ##   head, 48 bytes    "GTAIL001"  8 │ anchor 32 │ zero 8
-##   anchor            BLAKE3 of the index of the whole file: a change file put beside
-##                     another store is refused
+##   anchor            BLAKE3 of the whole file's generation and index: a change file
+##                     put beside another store, or another save of it, is refused
 ##
 ## ╭─ ❧ Def. 2: one record 🍣         (numbers lowest byte first)
 ##
@@ -29,13 +29,10 @@
 ##    18  zero                       2
 ##    20  rows in this record        4
 ##    24  position of its first row  4
-##    28  zero                       4
-##    32  next row id                8 ┐
-##    40  node tag                   8 │ the store's counters after this save
-##    48  log epoch                  8 ┘
+##    28  zero                      28
 ##    56  salt                      16   random, new for every record
 ##    72  head check                 8   first bytes of BLAKE3(anchor │ bytes 0..71)
-##    80  body                           length of each row, 4 bytes each │ the rows
+##    80  body                           next row id 8 │ length of each row, 4 each │ rows
 ##     …  digest                    32   BLAKE3(digest of the record before │ head │ body)
 ##     …  tag                       32   sealed store: BLAKE3 with a key, of the digest
 ##
@@ -57,6 +54,7 @@ import runePragmas
 import ./types
 import ./format
 import ./durable
+import ./store
 import ./crypto/cipher
 import ./crypto/hashing
 import protocols/containers/answer
@@ -65,24 +63,26 @@ const
   changeSuffix* = ".tail"
   changeMagic = "GTAIL001"
   recordMagic = "GEISTREC"
-  changeHead* = 48
-  recordHead* = 80
+  changeHead = 48
+  recordHead = 80
   recordEnd = 64
     ## digest and tag
   linkBytes = 32
 
 type
-  Counters* {.role: preparedData.} = object
-    ## Numbers that must never go back (sessionopen.nim, "the id watermark").
-    nextCounter*, nodeTag*, logEpoch*: uint64
+  ChangeId* {.role: preparedData.} = object
+    ## Which change file: where it lies, and which store and save it belongs to.
+    path*: string
+    databaseId*: string
+    anchor*: ByteSeq
 
   ChangePart* {.role: preparedData.} = object
-    ## The rows one save added to one cluster. sealed: `lens` and `rows` are not
-    ## filled, because no key was given.
+    ## The rows one save added to one cluster. nextId: the store's next row id after
+    ## that save. sealed: nothing but role, first and count is filled, for want of a key.
     role*: ClusterRole
     first*: uint32
     count*: uint32
-    counters*: Counters
+    nextId*: uint64
     lens*: seq[uint32]
     rows*: ByteSeq
     sealed*: bool
@@ -97,11 +97,25 @@ type
 
   ChangeWriter* {.role: truthState, expectedCount: 1, lifeCycle: lcSession.} = object
     ## The end of one change file. bytes: 0 while the file is not there yet.
-    path*: string
-    databaseId*: string
-    anchor*: ByteSeq
+    ## broken: a failed write could not be taken back; the next save is a whole one.
+    id*: ChangeId
     link*: ByteSeq
     bytes*: int64
+    broken*: bool
+
+proc putMark(A: var ByteSeq, at: int, mark: string) {.role: helper.} =
+  ## A/at/mark: the 8 letters a file or a record begins with.
+  for i in 0 ..< mark.len:
+    A[at + i] = uint8(mark[i])
+
+proc hasMark(A: ByteSeq, at: int, mark: string): bool {.role: parser.} =
+  ## A/at/mark: do they stand there?
+  if at + mark.len > A.len:
+    return false
+  for i in 0 ..< mark.len:
+    if A[at + i] != uint8(mark[i]):
+      return false
+  result = true
 
 proc changePathOf*(dataPath: string): string {.role: helper.} =
   ## "…/main.ge1st.g7" -> "…/main.tail.g7"
@@ -110,24 +124,30 @@ proc changePathOf*(dataPath: string): string {.role: helper.} =
     return dataPath & changeSuffix
   result = dataPath[0 ..< at] & changeSuffix & dataPath[at + ".ge1st".len .. ^1]
 
-proc isChangeFile*(path: string): bool {.role: parser.} =
-  ## path: named like a change file?
-  result = (changeSuffix & ".g") in extractFilename(path)
+proc cutPathOf*(changePath: string): string {.role: helper.} =
+  ## changePath: where the bytes of an unfinished record are kept when they are cut off.
+  result = changePath & ".cut"
 
-proc anchorOf*(indexBytes: openArray[uint8]): ByteSeq {.role: encryptor.} =
-  ## indexBytes: the whole file's cluster index, as stored -> Def. 1. The header is left
-  ## out: it holds the generation, which a restored backup changes.
-  result = geistHash(hkBlake3, @(cast[ByteSeq]("geist-change-anchor-v1")) & @indexBytes)
+proc changeIdOf*(dataPath, databaseId: string): Answer[ChangeId] {.role: dataFetcher.} =
+  ## dataPath: a whole file. Reads its header and index, never its rows.
+  var
+    f: GeistFile = readIndex(dataPath).orReturn
+    A: ByteSeq = stringToBytes("geist-change-anchor-v1")
+  A.appendU64Le(f.header.generation)
+  for e in f.index:
+    A.add(encodeIndexEntry(e))
+  result = answer(ChangeId(path: changePathOf(dataPath), databaseId: databaseId,
+    anchor: geistHash(hkBlake3, A)))
 
-proc firstLink(anchor: ByteSeq, databaseId: string): ByteSeq {.role: encryptor.} =
+proc firstLink(id: ChangeId): ByteSeq {.role: encryptor.} =
   ## What the first record holds in place of a digest before it.
-  result = geistHash(hkBlake3, anchor & cast[ByteSeq](databaseId))
+  result = geistHash(hkBlake3, id.anchor)
 
-proc initChangeWriter*(path, databaseId: string, anchor: ByteSeq): ChangeWriter
-    {.role: configurator.} =
-  ## path: of a change file that is not there yet.
-  result = ChangeWriter(path: path, databaseId: databaseId, anchor: anchor,
-    link: firstLink(anchor, databaseId))
+proc writerAt*(id: ChangeId, F: ChangeFile): ChangeWriter {.role: truthBuilder.} =
+  ## F: what `readChanges` found -> a writer that goes on behind it. An empty F is a
+  ## change file that is not there yet.
+  result = ChangeWriter(id: id, bytes: F.good,
+    link: if F.link.len > 0: F.link else: firstLink(id))
 
 ## ------------------------------ sealing ------------------------------
 
@@ -139,29 +159,28 @@ proc keysOf(master: Secret, databaseId: string, head: openArray[uint8]): tuple[
     stream: StreamKeys, mac: Secret] {.role: encryptor.} =
   ## head: a record's first 72 bytes. Its random salt gives every record keys of its own.
   var
-    label: ByteSeq = cast[ByteSeq]("geist-change-key-v1")
+    label: ByteSeq = stringToBytes("geist-change-key-v1")
     key: Secret = initSecret(blake3TyrKeyedHash(master.use(), label & @(head[56 .. 71]), 32))
-  result.stream = deriveStreamKeys(key, cast[ByteSeq](databaseId) & @head)
+  result.stream = deriveStreamKeys(key, stringToBytes(databaseId) & @head)
   result.mac = initSecret(blake3TyrKeyedHash(key.use(),
-    cast[ByteSeq]("geist-change-mac-v1"), 32))
+    stringToBytes("geist-change-mac-v1"), 32))
 
 proc newRecord*(role: ClusterRole, first: uint32, lens: openArray[uint32],
-    rows: openArray[uint8], c: Counters): ByteSeq {.role: encryptor.} =
+    rows: openArray[uint8], nextId: uint64): ByteSeq {.role: encryptor.} =
   ## One record with its checks still empty, and `linkBytes` of room in front for the
   ## digest before it: so the digest is made over one piece of memory.
   var
     o: int = linkBytes
-    body: int = lens.len * 4 + rows.len
+    body: int = 8 + lens.len * 4 + rows.len
   result = newSeq[uint8](linkBytes + recordHead + body + recordEnd)
-  copyMem(addr result[o], unsafeAddr recordMagic[0], 8)
+  result.putMark(o, recordMagic)
   result.putU64(o + 8, uint64(body))
   result[o + 16] = uint8(ord(role))
   result.putU32(o + 20, uint32(lens.len))
   result.putU32(o + 24, first)
-  result.putU64(o + 32, c.nextCounter)
-  result.putU64(o + 40, c.nodeTag)
-  result.putU64(o + 48, c.logEpoch)
   o = o + recordHead
+  result.putU64(o, nextId)
+  o = o + 8
   for n in lens:
     result.putU32(o, n)
     o = o + 4
@@ -179,11 +198,11 @@ proc finish(W: var ChangeWriter, R: var ByteSeq, cipher: CipherKind, master: ptr
     check: ByteSeq = @[]
   copyMem(addr R[linkBytes + 56], addr salt[0], 16)
   R[linkBytes + 17] = uint8(ord(cipher))
-  check = headCheck(W.anchor, R.toOpenArray(linkBytes, linkBytes + 71))
+  check = headCheck(W.id.anchor, R.toOpenArray(linkBytes, linkBytes + 71))
   copyMem(addr R[linkBytes + 72], addr check[0], 8)
   copyMem(addr R[0], addr W.link[0], linkBytes)
   if master != nil:
-    keys = keysOf(master[], W.databaseId, R.toOpenArray(linkBytes, linkBytes + 71))
+    keys = keysOf(master[], W.id.databaseId, R.toOpenArray(linkBytes, linkBytes + 71))
     applyKeystreamInPlace(cipher, keys.stream, 0,
       R.toOpenArray(linkBytes + recordHead, z - 1))
   W.link = geistHash(hkBlake3, R.toOpenArray(0, z - 1))
@@ -194,13 +213,22 @@ proc finish(W: var ChangeWriter, R: var ByteSeq, cipher: CipherKind, master: ptr
 
 ## ------------------------------ writing ------------------------------
 
+proc cutUnfinished*(id: ChangeId, F: ChangeFile): Outcome {.role: dataWriter.} =
+  ## id/F: the change file ends behind its last good record afterwards. The bytes cut
+  ## off are kept beside it: they may be a save that a failing disk damaged.
+  if F.unfinished == 0:
+    return succeeded()
+  writeDurable(cutPathOf(id.path), readAt(id.path, uint64(F.good),
+    int(F.unfinished))).orReturn
+  result = shortenFile(id.path, F.good)
+
 proc startFile(W: var ChangeWriter): Outcome {.role: dataWriter.} =
   ## The file with its head only (Def. 1), on the disk.
   var H: ByteSeq = newSeq[uint8](changeHead)
-  copyMem(addr H[0], unsafeAddr changeMagic[0], 8)
-  copyMem(addr H[8], addr W.anchor[0], 32)
-  writeDurable(W.path, H).orReturn
-  syncDir(parentDir(W.path)).orReturn
+  H.putMark(0, changeMagic)
+  copyMem(addr H[8], addr W.id.anchor[0], 32)
+  writeDurable(W.id.path, H).orReturn
+  syncDir(parentDir(W.id.path)).orReturn
   W.bytes = changeHead
   result = succeeded()
 
@@ -215,8 +243,8 @@ proc addRecords*(W: var ChangeWriter, A: var seq[ByteSeq], ciphers: openArray[Ci
   if W.bytes == 0:
     startFile(W).orReturn
   before = (W.link, W.bytes)
-  if not open(f, W.path, fmAppend):
-    return failed("cannot open for writing: " & W.path)
+  if not open(f, W.id.path, fmAppend):
+    return failed("cannot open for writing: " & W.id.path)
   good = true
   for i in 0 ..< A.len:
     finish(W, A[i], ciphers[i], master)
@@ -227,15 +255,14 @@ proc addRecords*(W: var ChangeWriter, A: var seq[ByteSeq], ciphers: openArray[Ci
   if good:
     return succeeded()
   (W.link, W.bytes) = before
-  shortenFile(W.path, W.bytes).orReturn("the change file could not be cut back: ")
-  result = failed("could not write all of " & W.path & " (is the disk full?)")
+  W.broken = not shortenFile(W.id.path, W.bytes).ok
+  result = failed("could not write all of " & W.id.path & " (is the disk full?)")
 
 ## ------------------------------ reading ------------------------------
 
 proc goodHead(A: ByteSeq, at: int, anchor: ByteSeq): bool {.role: sanitizer.} =
   ## A whole record head stands at `at`, and its own check is right.
-  if at + recordHead > A.len or
-      cmpMem(unsafeAddr A[at], unsafeAddr recordMagic[0], 8) != 0:
+  if at + recordHead > A.len or not A.hasMark(at, recordMagic):
     return false
   result = headCheck(anchor, A.toOpenArray(at, at + 71)) == A[at + 72 .. at + 79]
 
@@ -251,13 +278,12 @@ proc partOf(A: ByteSeq, at, body: int): Answer[ChangePart] {.role: parser.} =
   ## A: a record whose digest is right and whose body is open.
   var
     p: ChangePart = ChangePart(role: enumAt[ClusterRole](A[at + 16], "cluster"),
-      count: A.readU32Le(at + 20), first: A.readU32Le(at + 24),
-      counters: Counters(nextCounter: A.readU64Le(at + 32),
-        nodeTag: A.readU64Le(at + 40), logEpoch: A.readU64Le(at + 48)))
-    o: int = at + recordHead
-    left: int64 = int64(body) - int64(p.count) * 4
+      count: A.readU32Le(at + 20), first: A.readU32Le(at + 24))
+    o: int = at + recordHead + 8
+    left: int64 = int64(body) - 8 - int64(p.count) * 4
   if left < 0:
     return failed("it names more rows than it holds")
+  p.nextId = A.readU64Le(at + recordHead)
   p.lens = newSeqOfCap[uint32](int(p.count))
   for i in 0 ..< int(p.count):
     p.lens.add(A.readU32Le(o))
@@ -268,8 +294,8 @@ proc partOf(A: ByteSeq, at, body: int): Answer[ChangePart] {.role: parser.} =
   p.rows = A[o ..< at + recordHead + body]
   result = answer(p)
 
-proc readRecord(A: var ByteSeq, at, body: int, F: ChangeFile, databaseId: string,
-    master: ptr Secret, mustSeal: set[ClusterRole]): Answer[ChangePart] {.role: decryptor.} =
+proc readRecord(A: var ByteSeq, at, body: int, id: ChangeId, master: ptr Secret,
+    mustSeal: set[ClusterRole]): Answer[ChangePart] {.role: decryptor.} =
   ## A: the file. at/body: a record whose digest is right.
   var
     z: int = at + recordHead + body
@@ -280,7 +306,7 @@ proc readRecord(A: var ByteSeq, at, body: int, F: ChangeFile, databaseId: string
     return answer(ChangePart(role: role, count: A.readU32Le(at + 20),
       first: A.readU32Le(at + 24), sealed: true))
   if master != nil:
-    keys = keysOf(master[], databaseId, A.toOpenArray(at, at + 71))
+    keys = keysOf(master[], id.databaseId, A.toOpenArray(at, at + 71))
     if not constantTimeEq(geistKeyedHash(hkBlake3, keys.mac,
         A.toOpenArray(z, z + 31)), A.toOpenArray(z + 32, z + 63)):
       return failed("it was changed after it was written, or this is the wrong key")
@@ -289,55 +315,100 @@ proc readRecord(A: var ByteSeq, at, body: int, F: ChangeFile, databaseId: string
     applyKeystreamInPlace(cipher, keys.stream, 0, A.toOpenArray(at + recordHead, z - 1))
   result = partOf(A, at, body)
 
-proc readChanges*(path, databaseId: string, anchor: ByteSeq, master: ptr Secret = nil,
+proc wholeRecord(A: ByteSeq, at: int, id: ChangeId): int {.role: sanitizer.} =
+  ## A/at: how many bytes of body the record there has, or -1 when it is not whole.
+  var body: uint64 = 0
+  if not goodHead(A, at, id.anchor):
+    return -1
+  body = A.readU64Le(at + 8)
+  if body < 8 or body > uint64(A.len) or
+      at + recordHead + int(body) + recordEnd > A.len:
+    return -1
+  result = int(body)
+
+proc readChanges*(id: ChangeId, master: ptr Secret = nil,
     mustSeal: set[ClusterRole] = {}): ChangeFile {.role: dataFetcher,
     input: thirdParty.} =
-  ## path: a change file; one that is not there has no records.
-  ## databaseId/anchor: the store it must belong to.
+  ## id: a change file; one that is not there has no records.
   ## master: opens sealed records; nil reads only what is not sealed.
   ## mustSeal: clusters whose records may not be in the clear.
   ## IOError when it is damaged (Def. 3) or belongs to another store.
   var
     A: ByteSeq = @[]
     at: int = changeHead
-    body: uint64 = 0
+    body: int = 0
     z: int = 0
-    link: ByteSeq = firstLink(anchor, databaseId)
-    good: bool = true
+    link: ByteSeq = @[]
     got: Answer[ChangePart] = Answer[ChangePart]()
-  result.link = link
-  if not fileExists(path):
+  result.link = firstLink(id)
+  if not fileExists(id.path):
     return
-  A = cast[ByteSeq](readFile(path))
+  A = cast[ByteSeq](readFile(id.path))
   if A.len < changeHead:
     result.unfinished = A.len
     return
-  if cmpMem(addr A[0], unsafeAddr changeMagic[0], 8) != 0 or A[8 .. 39] != anchor:
-    raise newException(IOError, path & " does not belong to the store beside it")
-  while good and at < A.len:
-    good = goodHead(A, at, anchor)
-    if good:
-      body = A.readU64Le(at + 8)
-      good = body <= uint64(A.len) and at + recordHead + int(body) + recordEnd <= A.len
-    if good:
-      z = at + recordHead + int(body)
-      link = geistHash(hkBlake3, result.link & A[at ..< z])
-      good = link == A[z ..< z + 32]
-    if good:
-      got = readRecord(A, at, int(body), result, databaseId, master, mustSeal)
-      if not got.ok:
-        raise newException(IOError, path & ", record at byte " & $at & ": " & got.err)
-      result.parts.add(move(got.value))
-      result.link = link
-      at = z + recordEnd
-  if not good and headFollows(A, at, anchor):
-    raise newException(IOError, path & " is damaged at byte " & $at &
+  if not A.hasMark(0, changeMagic) or A[8 .. 39] != id.anchor:
+    raise newException(IOError, id.path & " does not belong to the store beside it")
+  while at < A.len:
+    body = wholeRecord(A, at, id)
+    if body < 0:
+      break
+    z = at + recordHead + body
+    link = geistHashOf(hkBlake3, result.link, A.toOpenArray(at, z - 1))
+    if link != A[z ..< z + 32]:
+      break
+    got = readRecord(A, at, body, id, master, mustSeal)
+    if not got.ok:
+      raise newException(IOError, id.path & ", record at byte " & $at & ": " & got.err)
+    result.parts.add(move(got.value))
+    result.link = link
+    at = z + recordEnd
+  if at < A.len and headFollows(A, at, id.anchor):
+    raise newException(IOError, id.path & " is damaged at byte " & $at &
       ": good records follow a bad one")
   result.good = at
   result.unfinished = A.len - at
 
-proc resumeWriter*(path, databaseId: string, anchor: ByteSeq, F: ChangeFile): ChangeWriter
-    {.role: truthBuilder.} =
-  ## F: what `readChanges` found at path -> a writer that goes on behind it.
-  result = ChangeWriter(path: path, databaseId: databaseId, anchor: anchor,
-    link: F.link, bytes: F.good)
+proc changeTotals*(id: ChangeId): array[ClusterRole, Added] {.role: dataFetcher,
+    input: thirdParty.} =
+  ## id: what its records add, read from their heads alone: 80 bytes and one digest for
+  ## each, however many rows it holds. For someone who asks "is there anything new?"
+  ## often. A record still being written is not counted.
+  var
+    f: File = nil
+    H: ByteSeq = newSeq[uint8](recordHead)
+    D: ByteSeq = newSeq[uint8](linkBytes)
+    size: int64 = 0
+    at: int64 = changeHead
+    z: int64 = 0
+    role: ClusterRole = crMeta
+  if not fileExists(id.path) or not open(f, id.path):
+    return
+  defer: f.close()
+  size = getFileSize(f)
+  while at + recordHead + recordEnd <= size:
+    f.setFilePos(at)
+    if f.readBytes(H, 0, recordHead) != recordHead or not goodHead(H, 0, id.anchor) or
+        H.readU64Le(8) > uint64(size):
+      return
+    z = at + recordHead + int64(H.readU64Le(8))
+    if z + recordEnd > size:
+      return
+    f.setFilePos(z)
+    if f.readBytes(D, 0, linkBytes) != linkBytes:
+      return
+    role = enumAt[ClusterRole](H[16], "cluster")
+    result[role].rows = result[role].rows + H.readU32Le(20)
+    result[role].mark = D
+    at = z + recordEnd
+
+proc addPart*(C: var ClusterBuild, p: ChangePart): Outcome {.role: truthBuilder.} =
+  ## C: the cluster as it was when the record was written; gains the record's rows.
+  var o: int = 0
+  if p.first != C.rowCount:
+    return failed("a record adds rows at position " & $p.first & ", but there are " &
+      $C.rowCount)
+  for n in p.lens:
+    C.addRowBytes(p.rows.toOpenArray(o, o + int(n) - 1))
+    o = o + int(n)
+  result = succeeded()

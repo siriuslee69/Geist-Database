@@ -30,6 +30,9 @@ const
     ## One column of a stored schema: name 2 | kind, column, overflow 3 | width 4
   geistMagic* = "GE1ST"
   geistFormatVersion* = 4'u16
+  changeFileFormat* = 5
+    ## What a FOLDER's version file says once it has held a change file
+    ## (changefile.nim). The store files themselves are still version 4.
   headerBytes* = 32
   indexEntryBytes* = 76
 

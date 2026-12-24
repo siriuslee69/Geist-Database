@@ -214,6 +214,8 @@ type
 const
   slotBytes* = 8'u32
     ## Every slot is 8 bytes, so field i lives at i*8 and no offset is stored.
+  defaultAppendFrom* = 262144'i64
+    ## Bytes of a store file from which on a save appends (config.nim, appendFrom).
   defaultSidecarThreshold* = 1024'u32
     ## Values at or above this leave the row for the sidecar, and the row
     ## keeps a reference. Only `colCapped` columns can take that exit.

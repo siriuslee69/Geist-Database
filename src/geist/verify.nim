@@ -27,6 +27,7 @@ import ./types
 import ./keys
 import ./format
 import ./store
+import ./changefile
 import ./keyring
 import ./crypto/batch
 import ./crypto/column
@@ -78,6 +79,17 @@ proc checkCluster(R: var IntegrityReport, dataPath: string, f: GeistFile,
       R.problems.add label & " batch " & $b.e.batchIndex & ", column group " &
         $b.e.groupId & ": bytes do not match the integrity digest"
 
+proc checkChanges(R: var IntegrityReport, dataPath, name, label: string) {.
+    role: sanitizer, tag: "cryptoBoundary|read|storageIo".} =
+  ## The change file beside dataPath: each record against its digest, which needs no
+  ## key. A last record that is cut short is a save that never said ok, or damage;
+  ## both are worth telling.
+  var F: ChangeFile = readChanges(changeIdOf(dataPath, name).orRaise(IOError))
+  R.batches = R.batches + F.parts.len
+  if F.unfinished > 0:
+    R.problems.add label & " change file: its last " & $F.unfinished &
+      " bytes are no whole save"
+
 proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
     role: orchestrator, tag: "cryptoBoundary|read|storageIo".} =
   ## R: report extended. dir/name: one store's folder and stem.
@@ -108,6 +120,10 @@ proc checkStore(R: var IntegrityReport, dir, name, label: string) {.
     except ValueError, IOError, IndexDefect:
       R.problems.add label & " " & roles[i][1] & ": unreadable: " & getCurrentExceptionMsg()
     i = i + 1
+  try:
+    checkChanges(R, g.dataPath, name, label)
+  except ValueError, IOError, IndexDefect:
+    R.problems.add label & " change file: " & getCurrentExceptionMsg()
 
 proc verifyStoreIntegrity*(path: string): IntegrityReport {.role: orchestrator,
     tag: "appApi|cryptoBoundary|read|storageIo".} =

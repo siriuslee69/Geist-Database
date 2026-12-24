@@ -28,7 +28,7 @@
 ## never accumulates more than 256 children at either level and identical
 ## payloads deduplicate for free.
 
-import std/[os, strutils, tables]
+import std/[os, sets, strutils, tables]
 
 import tyr
 
@@ -36,6 +36,7 @@ import runePragmas
 import ./durable
 import ./types
 import ./crypto/hashing
+import ./crypto/spread
 import ./format
 import ./textfile
 import ./storage
@@ -76,8 +77,24 @@ type
     trust*: TrustTable
     trustUnsigned*: bool
     trustErr*: string
+    ## unsaved: payloads written and not settled yet, by their final path. A new payload
+    ##   is then written at once but waits for the disk only when `settlePayloads` runs,
+    ##   as part of the save: a put costs a write, not a wait. nil for anyone who writes
+    ##   payloads without saving a store afterwards; those wait at once.
+    ##   A ref, because every row writer holds a copy of this object, and all of them
+    ##   add to the one list of their session.
+    unsaved*: ref HashSet[string]
       ## trustErr: why the trusted keys file could not be read, "" when it could. A
       ## store with such an error refuses every note rather than trust by accident.
+
+const
+  unsavedSuffix* = ".new"
+    ## A payload that is not on the disk for sure carries it, so a power cut can never
+    ## leave half a payload under the name that says it is whole.
+
+proc putLate*(S: var SidecarStore) {.role: configurator.} =
+  ## S: the store of a session that saves; see `unsaved`.
+  new(S.unsaved)
 
 proc initSidecarRoots*(roots: seq[string], threshold: uint32 = defaultSidecarThreshold,
     hash: HashKind = hkBlake3, policy: StoragePolicy = spPriority): SidecarStore {.
@@ -201,6 +218,83 @@ proc refLocator*(r: Ref): string {.role: helper,
   ## whole reason the cell is 33 bytes instead of 118.
   result = sidecarLocator(r.hash)
 
+proc payloadAt*(s: SidecarStore, locator: string): string {.role: helper,
+    tag: "sidecar|storageIo".} =
+  ## s/locator: where the payload can be read now, or "". One of this session that is
+  ## not settled yet counts. The last look is for one settled between the two before.
+  result = s.storedAt(locator)
+  if result.len > 0 or s.unsaved == nil:
+    return
+  for r in s.roots:
+    if (r / locator) in s.unsaved[] and fileExists(r / (locator & unsavedSuffix)):
+      return r / (locator & unsavedSuffix)
+  result = s.storedAt(locator)
+
+proc writeUnsaved(path: string, A: openArray[uint8]): Outcome {.role: dataWriter,
+    tag: "sidecar|storageIo|write".} =
+  ## path/A: written and handed to the system, without waiting for the disk.
+  var
+    f: File = nil
+    good: bool = false
+  createDir(parentDir(path))
+  if not open(f, path, fmWrite):
+    return failed("cannot open for writing: " & path)
+  good = f.appendBytes(A)
+  good = f.handedOver() and good
+  f.close()
+  if good:
+    return succeeded()
+  removeFile(path)
+  result = failed("could not write all of " & path & " (is the disk full?)")
+
+proc settleOne(env: pointer, i: int) {.role: dataWriter, nimcall, gcsafe.} =
+  ## env: seq of final paths. i: that payload, on the disk under its final name.
+  ## One that is there already was settled by an earlier try.
+  var
+    path: string = cast[ptr seq[string]](env)[i]
+    f: File = nil
+    good: bool = false
+  if not fileExists(path & unsavedSuffix) and fileExists(path):
+    return
+  if not open(f, path & unsavedSuffix, fmReadWriteExisting):
+    raise newException(IOError, "a payload is gone before it was saved: " & path)
+  good = f.syncFile()
+  f.close()
+  if not good:
+    raise newException(IOError, "could not write all of " & path & " (is the disk full?)")
+  moveFile(path & unsavedSuffix, path)
+
+proc settleDir(env: pointer, i: int) {.role: dataWriter, nimcall, gcsafe.} =
+  ## env: seq of folders. i: that folder's list of names, on the disk.
+  syncDir(cast[ptr seq[string]](env)[i]).orRaise(IOError)
+
+proc settlePayloads*(P: seq[string]): Outcome {.role: orchestrator,
+    tag: "sidecar|storageIo|write".} =
+  ## P: `unsaved` of a store -> all of them on the disk under their final names.
+  ##
+  ##   ab/cd/<hash>.new ──fsync──▶ rename ──▶ ab/cd/<hash>, then each folder once
+  ##
+  ## The waits happen side by side: a disk takes many at once, so a thousand payloads
+  ## cost about as much as a few dozen one after the other.
+  var
+    A: seq[string] = P
+    D: HashSet[string]
+    dirs: seq[string] = @[]
+  if P.len == 0:
+    return succeeded()
+  for path in P:
+    D.incl(parentDir(path))
+    D.incl(parentDir(parentDir(path)))
+    D.incl(parentDir(parentDir(parentDir(path))))
+  for d in D:
+    dirs.add(d)
+  try:
+    spread(A.len, A.len * worthBytes, addr A, settleOne)
+    spread(dirs.len, dirs.len * worthBytes, addr dirs, settleDir)
+    result = succeeded()
+  except CatchableError as e:
+    result = failed(e.msg)
+
 proc putSidecar*(S: var SidecarStore, A: openArray[uint8]): Ref {.
     role: dataWriter, tag: "sidecar|storageIo|write".} =
   ## S: sidecar store updated with write counters.
@@ -214,7 +308,7 @@ proc putSidecar*(S: var SidecarStore, A: openArray[uint8]): Ref {.
   locator = sidecarLocator(hash)
   result.target = rtSidecar
   result.hash = hash
-  if S.storedAt(locator).len > 0:
+  if S.payloadAt(locator).len > 0:
     S.reused = S.reused + 1'u32
     return
   root = S.writeRootFor(int64(A.len))
@@ -222,7 +316,11 @@ proc putSidecar*(S: var SidecarStore, A: openArray[uint8]): Ref {.
     raise newException(IOError, "no storage path has room for a sidecar of " &
       $A.len & " bytes; add a folder to [default] storage or free some space")
   full = root / locator
-  replaceDurable(full, A).orRaise(IOError)
+  if S.unsaved != nil:
+    writeUnsaved(full & unsavedSuffix, A).orRaise(IOError)
+    S.unsaved[].incl(full)
+  else:
+    replaceDurable(full, A).orRaise(IOError)
   S.writes = S.writes + 1'u32
   S.bytesWritten = S.bytesWritten + uint64(A.len)
 
@@ -468,7 +566,7 @@ proc getSidecar*(s: SidecarStore, r: Ref): Answer[ByteSeq] {.
   if not validRef(r):
     return failed("sidecar reference has no full-width hash, so it addresses nothing")
   locator = r.refLocator()
-  full = s.storedAt(locator)
+  full = s.payloadAt(locator)
   if full.len == 0:
     lf = s.storedAt(locator & locatorSuffix)
     if lf.len > 0:

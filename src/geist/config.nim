@@ -128,6 +128,13 @@ type
     ## rows and bytes comes first. 0 switches that trigger off.
     writeEveryRows*: uint32
     writeEveryBytes*: uint64
+    ## appendFrom: once the store's file has this many bytes, a save writes only the
+    ## new rows, into a change file beside it (changefile.nim). A smaller store is
+    ## written whole each time, which costs no more. -1: always whole.
+    ## background: saves that come due by themselves (wmInterval) run on another
+    ## thread, so a put never waits for the disk. `save` waits either way.
+    appendFrom*: int64
+    background*: bool
     ## mirrors: folders that get a copy of every save, as a second place on
     ## another disk. Each store lands in <mirror>/<baseName>. The copy is
     ## written beside the old one and switched in last, so a mirror is always
@@ -221,12 +228,13 @@ proc baseConfig(name: string, c: CipherKind): GeistConfig {.role: configurator,
   # removed is a log, and most callers want a database. Presets whose
   # workload really is a log turn it off and save the 16 bytes.
   result.rowIdentity = true
-  # Manual by default. A flush rewrites the whole file, so flushing per
-  # mutation is quadratic; a default that quietly does that would make
-  # Geist look slow for the ordinary case of writing many rows and then
-  # saving. Presets whose workload genuinely wants otherwise say so.
+  # Manual by default. A save waits for the disk, so saving after every
+  # mutation is slow for the ordinary case of writing many rows and then
+  # saving once. Presets whose workload genuinely wants otherwise say so.
   result.writeMode = wmManual
   result.writeIntervalSeconds = 5'u32
+  result.appendFrom = defaultAppendFrom
+  result.background = true
   result.contentHash = hkBlake3
   result.contentHashBytes = uint8(shortDigestBytes)
   result.treeHash = hkBlake3

@@ -2,7 +2,7 @@
 ## Durable <- writes that survive a crash, and the rename that publishes
 ## ---------------------------------------------------------------------
 ##
-##   writeDurable(p, A)        bytes -> new file -> flush -> fsync
+##   writeDurable(p, A)        bytes (or pieces) -> new file -> flush -> fsync
 ##   replaceDurable(p, A|s)    bytes -> p.tmp -> fsync -> rename -> fsync dir
 ##   syncDir(d)                make a rename itself durable
 ##   shortenFile(p, n)         the file cut to its first n bytes
@@ -139,10 +139,20 @@ proc keepPrivate(path: string, private: bool) {.role: dataWriter,
     if private:
       setFilePermissions(path, {fpUserRead, fpUserWrite})
 
-proc writeDurable*(path: string, A: openArray[uint8], private: bool = false): tuple[
+type
+  Bytes* = tuple[at: ptr uint8, len: int]
+    ## Bytes that belong to somebody else, who keeps them until the write is done.
+
+proc bytesOf*(A: openArray[uint8]): Bytes {.role: helper, inline.} =
+  ## A: named by its place, not copied.
+  if A.len > 0:
+    result = (unsafeAddr A[0], A.len)
+
+proc writeDurable*(path: string, P: openArray[Bytes], private: bool = false): tuple[
     ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =
   ## path: destination, created or truncated.
-  ## A: payload written, flushed and fsynced before this returns.
+  ## P: pieces written one behind the other, flushed and fsynced before this returns.
+  ##   In pieces, so a large store is not put together in memory a second time.
   ## private: only the owner may read it.
   ##
   ## Use for a file whose NAME is not yet published -- a new generation.
@@ -157,7 +167,11 @@ proc writeDurable*(path: string, A: openArray[uint8], private: bool = false): tu
     if not open(f, path, fmWrite):
       return (false, "cannot open for writing: " & path)
     keepPrivate(path, private)
-    done = f.appendBytes(A)
+    done = true
+    for p in P:
+      if p.len > 0:
+        done = done and f.appendBytes(toOpenArray(
+          cast[ptr UncheckedArray[uint8]](p.at), 0, p.len - 1))
     done = syncFile(f) and done
     f.close()
     f = nil
@@ -169,6 +183,11 @@ proc writeDurable*(path: string, A: openArray[uint8], private: bool = false): tu
     if f != nil:
       f.close()
     result = (false, exc.msg)
+
+proc writeDurable*(path: string, A: openArray[uint8], private: bool = false): Outcome {.
+    role: dataWriter, tag: "storageIo|write".} =
+  ## path/A/private: as above, from one piece.
+  result = writeDurable(path, [bytesOf(A)], private)
 
 proc replaceDurable*(path: string, A: openArray[uint8], private: bool = false): tuple[
     ok: bool, err: string] {.role: dataWriter, tag: "storageIo|write".} =

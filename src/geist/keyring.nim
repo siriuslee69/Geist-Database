@@ -305,9 +305,10 @@ proc saveRing(K: var Keyrings, i: int): Outcome {.
     role: dataWriter, tag: "keyring|storageIo|write".} =
   ## K/i: one changed ring onto the disk, compacted first when its old versions
   ## outnumber its live rows, so edits do not grow the file without end.
+  ## Always whole: the row map names positions in the whole file (`sealedRow`).
   if K.rings[i].session.logCount() > 2'u32 * K.rings[i].session.entryCount():
     discard K.rings[i].session.compact(forgetDeletes = true)
-  result = K.rings[i].session.save()
+  result = K.rings[i].session.save(whole = true)
   if not result.ok:
     return failed("ring " & K.rings[i].name & ": " & result.err)
   K.writeRowMap(i)

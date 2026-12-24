@@ -32,9 +32,26 @@ import ./backup
 import ./keys
 import ./crypto/batch
 import ./crypto/column
+import ./changefile
+import ./savejob
 import protocols/containers/answer
 
+export savejob.verifyGeneration
+
 type
+  OnDisk* {.role: truthState, expectedCount: 1, lifeCycle: lcSession.} = object
+    ## What the files hold, so a save knows what is new.
+    ## rows: of each cluster (savejob.nim, `savedRoles`). bytes: of the whole file.
+    ## since: when the whole file was written.
+    ## rewritten: rows in memory moved or changed; only a whole save is right.
+    ## password/keys: what the key file was sealed with, and how many keys it has.
+    rows*: array[3, uint32]
+    bytes*: int64
+    since*: int64
+    rewritten*: bool
+    password*: string
+    keys*: int
+
   FollowStep* {.role: truthState, tag: "appApi|db|status|types".} = tuple
     ## One look at a store this process does not own (`followStore`).
     ##   f        the index read now
@@ -140,6 +157,17 @@ type
     ## `writeEveryRows`/`writeEveryBytes` triggers read them.
     pendingRows*: uint32
     pendingBytes*: uint64
+    ## onDisk/tail: what is saved, and the end of the change file.
+    ## run: a save going on beside this session, or nil. again: another one was asked
+    ## for meanwhile. unfinished: bytes at the end of the change file that were no
+    ## whole save when the store was opened (changefile.nim, Def. 3); 0 normally.
+    onDisk*: OnDisk
+    tail*: ChangeWriter
+    run*: SaveRun
+    again*: bool
+    unfinished*: int64
+    savedNextId: RowId
+      ## the next row id the change file names; the meta cluster has an older one
     ## mirrorError: why the last copy to a mirror folder failed; empty when it
     ## worked or there is no mirror.
     mirrorError*: string
@@ -197,33 +225,6 @@ proc noteChange*(S: var Session, role: ClusterRole, rowIndex: uint32,
     cluster: role, rowId: id, rowIndex: rowIndex,
     at: uint64(getTime().toUnix()))
 
-proc verifyGeneration*(baseDir, baseName: string, n: uint64,
-    encrypted: bool): Outcome {.role: parser,
-    tag: "db|keyLifecycle|read|storageIo".} =
-  ## baseDir/baseName/n: the generation being checked, before or after it is
-  ##   published.
-  ## encrypted: whether a key file and ledger belong to the set.
-  ##
-  ## Reads the header and cluster index -- a few hundred bytes -- and the
-  ## ledger's own integrity hash. It cannot prove every row is intact, and
-  ## it is not meant to: it catches the failure that actually happens, which
-  ## is a write that stopped halfway. Publishing a truncated generation is
-  ## the one mistake the manifest cannot undo.
-  var
-    g: Generation = default(Generation)
-    idx: GeistFile = default(GeistFile)
-  g = generationPaths(baseDir, baseName, n)
-  idx = readIndex(g.dataPath).orReturn("generation " & $n & " is unreadable: ")
-  if idx.header.generation != n:
-    return failed("generation " & $n & " carries header generation " &
-      $idx.header.generation)
-  if not encrypted:
-    return succeeded()
-  if not fileExists(g.keyPath):
-    return failed("generation " & $n & " has no key file")
-  discard readLedgerFile(g.ledgerPath).orReturn("generation " & $n & " ledger: ")
-  result = succeeded()
-
 ## ------------------------- the id watermark -------------------------
 ##
 ## An id must never be reused, and "one past the largest id in the file"
@@ -267,7 +268,7 @@ proc readIdWatermark(s: Session): RowId {.role: parser,
   ## s: session whose stored allocator position is returned, zero if none
   ## was ever written (a database from before this existed, or one that has
   ## never been saved).
-  result = RowId(s.readMetaCounter(watermarkLabel))
+  result = max(RowId(s.readMetaCounter(watermarkLabel)), s.savedNextId)
 
 proc stampMetaCounters*(S: var Session) {.role: dataWriter,
     tag: "db|write".} =
@@ -482,6 +483,37 @@ proc requirePresent(S: Session, found: bool, L: Ledger, name: string) {.
       "the data file though the ledger lists " & $L.entries.len & " batch(es): " &
       "the file was damaged or changed")
 
+proc noteOnDisk*(S: var Session) {.role: truthBuilder, tag: "db|status|storageIo".} =
+  ## S: everything in memory is what the live whole file and the change file hold.
+  S.onDisk = OnDisk(rows: [S.meta.rowCount, S.journal.rowCount, S.entries.rowCount],
+    password: S.password, keys: S.keySet.records.len)
+  if fileExists(S.dataPath()):
+    S.onDisk.bytes = getFileSize(S.dataPath())
+    S.onDisk.since = getLastModificationTime(S.dataPath()).toUnix()
+
+proc loadChanges(S: var Session) {.role: orchestrator, tag: "db|read|storageIo".} =
+  ## S: the whole file's clusters are loaded; the rows saved after it join them.
+  ## Only the writer cuts off what is unfinished: a reader may be looking at a record
+  ## that is being written this moment.
+  var
+    id: ChangeId = changeIdOf(S.dataPath(), S.baseName).orRaise(IOError)
+    F: ChangeFile = default(ChangeFile)
+    sealedRoles: set[ClusterRole] = {crEntry}
+  if S.config.sealJournal:
+    sealedRoles.incl(crJournal)
+  F = if S.encrypted: readChanges(id, addr S.keySet.master, sealedRoles)
+      else: readChanges(id)
+  for part in F.parts:
+    case part.role
+    of crEntry: S.entries.addPart(part).orRaise(IOError, id.path & ": ")
+    of crJournal: S.journal.addPart(part).orRaise(IOError, id.path & ": ")
+    else: raise newException(IOError, id.path & " adds rows to a cluster it cannot have")
+    S.savedNextId = max(S.savedNextId, part.nextId)
+  S.unfinished = F.unfinished
+  if S.writeLease.held:
+    cutUnfinished(id, F).orRaise(IOError)
+  S.tail = writerAt(id, F)
+
 proc loadClusters(S: var Session) {.role: orchestrator,
     tag: "db|read|storageIo".} =
   ## S: meta, journal and entries from the live file, opened. A store with
@@ -507,6 +539,7 @@ proc loadClusters(S: var Session) {.role: orchestrator,
   if got.found:
     S.entries = got.c
     S.openEntries()
+  S.loadChanges()
 
 proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
     password: string) {.role: orchestrator,
@@ -536,6 +569,8 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
     S.config.sidecarThreshold, S.config.contentHash, S.config.storagePolicy)
   S.sidecarStore.escapes = S.config.sidecars
   S.sidecarStore.applyTrust(S.config.trustedKeys, S.config.trustUnsigned)
+  if S.writeLease.held:
+    S.sidecarStore.putLate()
   # Column policy is applied ONCE, here, so the schema written to disk is
   # already the one the policy asked for. A later reader needs no
   # configuration to interpret the file.
@@ -581,11 +616,11 @@ proc loadStore(S: var Session, baseDir, baseName: string, schemaIn: Schema,
   if S.encrypted:
     S.loadKeys(password)
   S.loadClusters()
+  S.noteOnDisk()
   # One pass over the decrypted rows rebuilds the live view. It reads two
   # fixed columns per row and no payload, and it is the same pass the load
   # above already paid for in cache terms.
   S.indexLive()
-
 
 proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
     c: GeistConfig = appConfig(), password: string = "",
@@ -641,6 +676,7 @@ proc openSessionWithSchema*(baseDir, baseName: string, schemaIn: Schema,
   result.baseName = baseName
   result.password = password
   result.backupPolicy = result.config.backup
+  result.backupState.lastBackupAt = newestSlotAt(baseDir / (baseName & ".ge1st"))
   result.lastSaveAt = uint64(getTime().toUnix())
   if not dirExists(baseDir):
     createDir(baseDir)

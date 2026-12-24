@@ -185,6 +185,11 @@ everySeconds = 0
 #   everySeconds        interval: at most this long unsaved              0
 #   everyRows           interval: also save once this many rows wait     0
 #   everyBytes          interval: also save once this many bytes wait    0
+#   appendFrom          a store file of this many bytes gets its new     262144
+#                       rows appended to a change file; a smaller one
+#                       is written whole at each save. -1: always whole
+#   background          interval saves run on another thread, so a put   true
+#                       never waits for the disk
 #   mirrors             folders that get a second copy of every save     []
 #   mirrorRequired      a mirror that fails fails the save               false
 #   copies              older saves kept beside the newest (.b1 .. .bN); not named
@@ -192,8 +197,10 @@ everySeconds = 0
 #   backupEverySeconds  rotate the old saves at most this often          0
 #   backupEveryWrites   ... or after this many writes                    0
 #
-# Saves never write over the live file: a new file is written, checked, then
-# named current, then the old one goes (or moves to .b1 when copies > 0).
+# Saves never write over rows that are saved. A save appends the new rows to the
+# change file (<name>.tail.gN). Once that is as large as the store itself, a new file
+# is written, checked, then named current, then the old one goes (or moves to .b1
+# when copies > 0).
 # ---------------------------------------------------------------------------
 [runtime.write]
 

@@ -202,9 +202,7 @@ proc densePiece(env: pointer, i: int) {.role: orchestrator, nimcall, gcsafe.} =
 
 proc allBatches(w: var Work) {.role: orchestrator, tag: "batch|cryptoBoundary".} =
   ## w: every batch of the cluster sealed or opened, on as many cores as it is worth.
-  var
-    last: uint32 = (w.rowCount - 1'u32) div w.L.batchRows
-    groups: int = if w.offsets == nil: w.L.groups.len else: 1
+  var last: uint32 = (w.rowCount - 1'u32) div w.L.batchRows
   w.batches = int(last) + 1
   w.binding = clusterBinding(w.s[], w.rowCount)
   if w.sealing:
@@ -213,8 +211,10 @@ proc allBatches(w: var Work) {.role: orchestrator, tag: "batch|cryptoBoundary".}
     raise newException(ValueError, "ledger is missing batches: it has " &
       $w.L.entries.len & " entries for " & $w.batches & " batches. The database " &
       "cannot be decrypted without its ledger")
-  spread(w.batches * groups, w.rows[].len, addr w,
-    if w.offsets == nil: densePiece else: packedPiece)
+  if w.offsets == nil:
+    spread(w.batches * w.L.groups.len, w.rows[].len, addr w, densePiece)
+  else:
+    spread(w.batches, w.rows[].len, addr w, packedPiece)
 
 ## ------------------------- dense: column groups -----------------------
 

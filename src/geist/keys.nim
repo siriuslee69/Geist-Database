@@ -33,6 +33,7 @@ import runePragmas
 import ./types
 import ./durable
 import ./format
+import ./changefile
 import ./crypto/cipher
 import ./crypto/mac
 import ./crypto/batch
@@ -88,6 +89,13 @@ type
     keyPath*: string
     ledgerPath*: string
     updatedAt*: uint64
+
+proc clone*(K: KeySet): KeySet {.role: helper, tag: "cryptoBoundary".} =
+  ## K: a second one, for a save that runs beside the session. Said aloud, as for one
+  ## secret (secret.nim): each copy is one more place to clear, and each clears itself.
+  result = KeySet(master: K.master.clone(), records: K.records, nextKeyRef: K.nextKeyRef,
+    sealing: KeySealing(password: K.sealing.password, salt: K.sealing.salt,
+      fileKey: K.sealing.fileKey.clone(), sealedMaster: K.sealing.sealedMaster))
 
 proc generationSuffix*(n: uint64): string {.role: helper,
     tag: "keyLifecycle|storageIo".} =
@@ -181,6 +189,8 @@ proc retireGeneration*(baseDir, baseName: string, n: uint64): int {.
   if n == 0'u64:
     return 0
   A = generationArtifacts(baseDir, baseName, n, true)
+  A.add changePathOf(A[0])
+  A.add cutPathOf(changePathOf(A[0]))
   while i < A.len:
     result = result + removeQuietly(A[i])
     i = i + 1

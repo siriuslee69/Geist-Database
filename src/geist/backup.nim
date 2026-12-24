@@ -63,6 +63,12 @@ proc slotPath*(path: string, slot: int): string {.role: helper,
   ## slot: 1-based rotation slot; 1 is the most recent copy.
   result = path & ".b" & $slot
 
+proc newestSlotAt*(stem: string): int64 {.role: parser, tag: "backup|storageIo".} =
+  ## stem: as for `rotateOne`. When its newest slot was made, 0 without one. So a
+  ## program that opens a store, saves and ends does not make a copy every time.
+  if fileExists(slotPath(stem, 1)):
+    result = getLastModificationTime(slotPath(stem, 1)).toUnix()
+
 proc shouldBackup*(p: BackupPolicy, S: BackupState,
     now: int64): tuple[yes: bool, reason: string] {.role: parser,
     tag: "backup|read|status".} =

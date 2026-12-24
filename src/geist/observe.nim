@@ -2,14 +2,16 @@
 ## Observe <- follow a store this process does not own
 ## ---------------------------------------------------------------------
 ##
-## Reads only the header and cluster index -- a few hundred bytes -- so a
-## daemon can see that a file moved without loading a row.
+## Reads only the header and cluster index -- a few hundred bytes -- and the heads
+## of the change file's records, so a daemon can see that a store moved without
+## loading a row.
 ##
 ## Part of the Session; see ./session for how the parts fit.
 
 
 import runePragmas
 import ./store
+import ./changefile
 import ./keys
 import ./sessioncore
 import protocols/containers/answer
@@ -21,7 +23,10 @@ proc observe*(path: string): Answer[GeistFile] {.
   ## path: a Geist file this process does NOT own.
   ## Reads only the header and cluster index, so a daemon can follow a
   ## database without loading rows, taking a lease, or decrypting anything.
+  ## `added` of the answer says what the change file beside it adds.
   result = readIndex(path)
+  if result.ok:
+    result.value.added = changeTotals(changeIdOf(path, "").orReturn)
 
 proc observeStore*(baseDir: string,
     baseName: string = "main"): tuple[ok: bool, f: GeistFile, path: string,
@@ -38,7 +43,7 @@ proc observeStore*(baseDir: string,
     idx: Answer[GeistFile] =
       default(Answer[GeistFile])
   result.path = liveDataPath(baseDir, baseName)
-  idx = readIndex(result.path)
+  idx = observe(result.path)
   result.ok = idx.ok
   result.f = idx.value
   result.err = idx.err

@@ -106,6 +106,8 @@ proc snapshot*(S: var Session, message: string): Answer[Snapshot] {.role: orches
     log: string = ""
   if S.dirty:
     saved = S.save()
+  else:
+    saved = S.waitSaved()
   if not saved.ok:
     return failed("cannot save before the snapshot: " & saved.err)
   s.number = if L.len > 0: L[^1].number + 1 else: 1
@@ -117,10 +119,14 @@ proc snapshot*(S: var Session, message: string): Answer[Snapshot] {.role: orches
     createDir(dir)
     for a in S.artifactSet():
       linkOrCopy(a, dir / extractFilename(a))
+    # The change file goes on growing, so it is copied, never linked.
+    if S.tail.bytes > 0:
+      copyFile(S.tail.id.path, dir / extractFilename(S.tail.id.path))
     copyFile(manifestPath(S.baseDir), dir / manifestName)
     for f in folderFilesOf(S.baseDir, S.baseName):
       copyFile(f, dir / extractFilename(f))
-    s.dataHash = hexOf(blake3Hash(stringToBytes(readFile(S.dataPath())), 32))
+    s.dataHash = hexOf(blake3Hash(stringToBytes(readFile(S.dataPath())) &
+      (if S.tail.bytes > 0: S.tail.link else: @[]), 32))
   except CatchableError as e:
     return failed("snapshot failed: " & e.msg)
   log = if fileExists(S.baseDir / snapshotFolder / snapshotLog):

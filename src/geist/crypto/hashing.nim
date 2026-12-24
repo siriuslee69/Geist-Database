@@ -67,6 +67,18 @@ proc geistHash*(k: HashKind, A: openArray[uint8],
   of hkGimli:
     result = @(gimliTyrXof(@[], @[], A, outLen))
 
+proc geistHashOf*(k: HashKind, A, B: openArray[uint8]): ByteSeq {.role: encryptor,
+    tag: "cryptoBoundary|write".} =
+  ## k: hash family. A/B: two pieces of one message; what `geistHash` gives for them
+  ## joined. BLAKE3 takes them one after the other, so nothing is copied.
+  var h: Blake3Hasher
+  if k != hkBlake3:
+    return geistHash(k, @A & @B)
+  h = initBlake3Hasher()
+  h.updateBlake3(A)
+  h.updateBlake3(B)
+  result = h.finalBlake3(fullDigestBytes)
+
 proc geistKeyedHash*(k: HashKind, key: Secret, A: openArray[uint8],
     outLen: int = fullDigestBytes): ByteSeq {.role: encryptor,
     tag: "cryptoBoundary|write".} =

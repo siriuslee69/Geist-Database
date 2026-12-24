@@ -10,6 +10,11 @@
 ## and reaching it is arithmetic, not a scan. That addressability is the
 ## entire reason variable-length bytes were moved out of the row.
 ##
+## Rows saved after the last whole save lie in the change file (changefile.nim).
+## `openSeek` reads those into memory, and every proc here goes on into them:
+##
+##   rows   0 … n-1 in the file   │ n … in `newer`
+##
 ## `Session` deliberately does NOT use these: it loads clusters whole,
 ## because an open session is a working set. These are for the other cases
 ## -- a tool inspecting a database it does not own, a daemon answering one
@@ -26,6 +31,7 @@ import ./types
 import ./format
 import ./row
 import ./store
+import ./changefile
 import ./sidecar
 import protocols/containers/answer
 
@@ -38,6 +44,25 @@ type
     schema*: Schema
     schemaBytes*: int
     generation*: uint64
+    ## newer: the rows of the change file. newerBytes: how long that file was.
+    ## newerSealed: how many of its rows cannot be shown, for want of a key.
+    newer*: ClusterBuild
+    newerBytes*: int64
+    newerSealed*: uint32
+
+proc addNewer(h: var SeekHandle, role: ClusterRole) {.role: truthBuilder,
+    tag: "db|storageIo|read".} =
+  ## h/role: gains the rows the change file has for that cluster.
+  var F: ChangeFile = readChanges(changeIdOf(h.path, "").orRaise(IOError))
+  h.newer = initClusterBuild(role, h.entry.mode, h.schema, schemaId = h.entry.schemaId)
+  h.newerBytes = F.good
+  for part in F.parts:
+    if part.role == role and part.sealed:
+      h.newerSealed = h.newerSealed + part.count
+    elif part.role == role:
+      var moved: ChangePart = part
+      moved.first = part.first - h.entry.rowCount
+      h.newer.addPart(moved).orRaise(IOError)
 
 proc openSeek*(path: string,
     role: ClusterRole = crEntry): Answer[SeekHandle] {.
@@ -65,12 +90,16 @@ proc openSeek*(path: string,
   result.value.schema = sch.s
   result.value.schemaBytes = sch.schemaBytes
   result.value.generation = idx.header.generation
+  try:
+    result.value.addNewer(role)
+  except IOError as exc:
+    return failed(exc.msg)
   result.ok = true
 
 proc rowCount*(h: SeekHandle): uint32 {.role: parser, inline,
     tag: "appApi|db|read".} =
   ## h: handle whose cluster row count is returned.
-  result = h.entry.rowCount
+  result = h.entry.rowCount + h.newer.rowCount + h.newerSealed
 
 proc looksSealed*(h: SeekHandle): bool {.role: parser,
     tag: "appApi|cryptoBoundary|db|read".} =
@@ -120,10 +149,15 @@ proc seekRow*(h: SeekHandle, i: uint32): Row {.role: dataFetcher,
   ## more -- hold the handle and use `seekRange` when reading many.
   var
     offs: seq[uint32] = @[]
-  if i >= h.entry.rowCount:
+  if i >= h.rowCount():
     raise newException(IndexDefect,
       "row " & $i & " is out of range for a cluster of " &
-      $h.entry.rowCount)
+      $h.rowCount())
+  if i >= h.entry.rowCount and h.newerSealed > 0'u32:
+    raise newException(IOError, "row " & $i & " is sealed in the change file; open a " &
+      "session with the password to read it")
+  if i >= h.entry.rowCount:
+    return h.newer.rowAt(i - h.entry.rowCount)
   if h.isDenseHandle():
     return readRowAt(h.path, h.entry, h.schemaBytes, i)
   offs = h.rowOffsetTable()
@@ -135,11 +169,9 @@ proc seekRow*(h: SeekHandle, i: uint32): Row {.role: dataFetcher,
     h.entry.at + uint64(h.schemaBytes) + uint64(offs[int(i)]),
     int(offs[int(i) + 1]) - int(offs[int(i)]))
 
-proc seekRange*(h: SeekHandle, first, count: uint32): seq[Row] {.
-    role: dataFetcher, tag: "appApi|db|storageIo|read".} =
-  ## h: handle.
-  ## first/count: row window read as ONE contiguous block rather than
-  ##   `count` separate seeks, which is what makes a range scan cheap.
+proc rangeInFile(h: SeekHandle, first, count: uint32): seq[Row] {.
+    role: dataFetcher, tag: "db|storageIo|read".} =
+  ## h/first/count: the part of `seekRange` that lies in the whole file.
   var
     n: uint32 = count
     raw: ByteSeq = @[]
@@ -182,6 +214,17 @@ proc seekRange*(h: SeekHandle, first, count: uint32): seq[Row] {.
     result.add r
     i = i + 1'u32
 
+proc seekRange*(h: SeekHandle, first, count: uint32): seq[Row] {.
+    role: dataFetcher, tag: "appApi|db|storageIo|read".} =
+  ## h: handle.
+  ## first/count: row window read as ONE contiguous block rather than
+  ##   `count` separate seeks, which is what makes a range scan cheap.
+  var i: uint32 = max(first, h.entry.rowCount) - h.entry.rowCount
+  result = h.rangeInFile(first, count)
+  while i < h.newer.rowCount and i + h.entry.rowCount - first < count:
+    result.add h.newer.rowAt(i)
+    i = i + 1'u32
+
 proc seekFixedColumn*(h: SeekHandle, slot: int): seq[uint64] {.
     role: dataFetcher, tag: "appApi|db|storageIo|read".} =
   ## h/slot: handle and an integer-shaped column.
@@ -198,19 +241,20 @@ proc seekFixedColumn*(h: SeekHandle, slot: int): seq[uint64] {.
     w: int = 0
   if slot < 0 or slot >= h.schema.slots.len:
     raise newException(IndexDefect, "no slot " & $slot & " in this schema")
-  if h.entry.rowCount == 0'u32:
-    return @[]
   raw = readAt(h.path, h.entry.at + uint64(h.schemaBytes),
     int(h.entry.len) - h.schemaBytes)
-  if h.isDenseHandle():
-    w = int(h.entry.rowBytes)
-    while i < h.entry.rowCount:
-      result.add raw.readU64Le(int(i) * w + int(h.schema.slotAt(slot)))
-      i = i + 1'u32
-    return
   offs = h.rowOffsetTable()
+  while h.isDenseHandle() and i < h.entry.rowCount:
+    w = int(h.entry.rowBytes)
+    result.add raw.readU64Le(int(i) * w + int(h.schema.slotAt(slot)))
+    i = i + 1'u32
   while i < h.entry.rowCount and int(i) + 1 < offs.len:
     row = raw[int(offs[int(i)]) ..< int(offs[int(i) + 1])]
+    result.add h.schema.u64At(row, fieldOffsets(h.schema, row), slot)
+    i = i + 1'u32
+  i = 0'u32
+  while i < h.newer.rowCount:
+    row = h.newer.rowBytesAt(i)
     result.add h.schema.u64At(row, fieldOffsets(h.schema, row), slot)
     i = i + 1'u32
 
@@ -227,21 +271,21 @@ proc seekColumnBytes*(h: SeekHandle, slot: int,
     w: int = 0
   if slot < 0 or slot >= h.schema.slots.len:
     raise newException(IndexDefect, "no slot " & $slot & " in this schema")
-  if h.entry.rowCount == 0'u32:
-    return @[]
   raw = readAt(h.path, h.entry.at + uint64(h.schemaBytes),
     int(h.entry.len) - h.schemaBytes)
-  if h.isDenseHandle():
-    w = int(h.entry.rowBytes)
-    while i < h.entry.rowCount:
-      row = raw[int(i) * w ..< (int(i) + 1) * w]
-      result.add h.schema.resolve(row, fieldOffsets(h.schema, row), slot,
-        store)
-      i = i + 1'u32
-    return
   offs = h.rowOffsetTable()
+  while h.isDenseHandle() and i < h.entry.rowCount:
+    w = int(h.entry.rowBytes)
+    row = raw[int(i) * w ..< (int(i) + 1) * w]
+    result.add h.schema.resolve(row, fieldOffsets(h.schema, row), slot, store)
+    i = i + 1'u32
   while i < h.entry.rowCount and int(i) + 1 < offs.len:
     row = raw[int(offs[int(i)]) ..< int(offs[int(i) + 1])]
+    result.add h.schema.resolve(row, fieldOffsets(h.schema, row), slot, store)
+    i = i + 1'u32
+  i = 0'u32
+  while i < h.newer.rowCount:
+    row = h.newer.rowBytesAt(i)
     result.add h.schema.resolve(row, fieldOffsets(h.schema, row), slot, store)
     i = i + 1'u32
 
@@ -312,4 +356,6 @@ proc isStale*(h: SeekHandle): bool {.role: parser,
   if not fileExists(h.path):
     return true
   result = fileGeneration(h.path) != h.generation or
-    readIndex(h.path).value.index.len == 0
+    readIndex(h.path).value.index.len == 0 or
+    (fileExists(changePathOf(h.path)) and
+      getFileSize(changePathOf(h.path)) != h.newerBytes)

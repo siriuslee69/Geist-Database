@@ -31,6 +31,8 @@ proc cmdInspect*(o: Options) {.role: actor,
     fail(got.err)
   echo "file:        ", p
   echo "size:        ", getFileSize(p), " B"
+  if fileExists(changePathOf(p)):
+    echo "change file: ", getFileSize(changePathOf(p)), " B  (rows saved after it)"
   echo "index cost:  ", got.value.indexBytes, " B  (read to produce this output)"
   echo "format:      v", got.value.header.version
   echo "generation:  ", got.value.header.generation
@@ -43,7 +45,7 @@ proc cmdInspect*(o: Options) {.role: actor,
     # rowBytes = 0 IS the declaration that rows vary, so the addressing
     # column is derived here rather than read from a stored byte.
     echo alignLeft($e.role, 12), alignLeft($e.mode, 11),
-      alignLeft($e.rowCount, 8), alignLeft($e.rowBytes, 10),
+      alignLeft($got.value.rowsOf(e.role), 8), alignLeft($e.rowBytes, 10),
       alignLeft((if e.rowBytes == 0'u32: "offsets" else: "arithmetic"), 12),
       $e.auxLen, " B"
 
@@ -472,6 +474,9 @@ proc cmdBackup*(o: Options) {.role: actor,
     policy: BackupPolicy = default(BackupPolicy)
     got: BackupResult = default(BackupResult)
   db = openDirect(o, forWriting = true)
+  if db.tail.bytes > 0:
+    # A slot holds whole files, so what lies in the change file joins them first.
+    db.save(whole = true).orRaise(IOError)
   policy = db.backupPolicy
   policy.enabled = true
   policy.everyNWrites = 1'u32

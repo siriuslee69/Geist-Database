@@ -44,8 +44,9 @@ import ./toml_read
 import protocols/containers/answer
 
 const
-  ruleKeys*: array[9, string] = ["mode", "everySeconds", "everyRows", "everyBytes",
-    "mirrors", "mirrorRequired", "copies", "backupEverySeconds", "backupEveryWrites"]
+  ruleKeys*: array[11, string] = ["mode", "everySeconds", "everyRows", "everyBytes",
+    "mirrors", "mirrorRequired", "copies", "backupEverySeconds", "backupEveryWrites",
+    "appendFrom", "background"]
 
 type
   WriteRule* {.role: configurator, tag: "config|storageIo|types".} = object
@@ -63,6 +64,10 @@ type
     copiesNamed*: bool
     backupEverySeconds*: uint32
     backupEveryWrites*: uint32
+    appendFrom*: int64
+    appendFromNamed*: bool
+    background*: bool
+    backgroundNamed*: bool
 
 proc modeOf(word: string): tuple[ok: bool, mode: WriteMode] {.role: parser.} =
   ## word: a `mode` value from the file.
@@ -101,6 +106,10 @@ proc readWriteRule*(n: JsonNode, where: string): Answer[WriteRule] {.
     return failed(where & " copies must be 0 to 255")
   r.backupEverySeconds = n.setting("backupEverySeconds", 0'u32)
   r.backupEveryWrites = n.setting("backupEveryWrites", 0'u32)
+  r.appendFrom = n.setting("appendFrom", 0'i64)
+  r.appendFromNamed = n.hasKey("appendFrom")
+  r.background = n.setting("background", true)
+  r.backgroundNamed = n.hasKey("background")
   result = answer(r)
 
 proc applyWriteRule*(c: GeistConfig, r: WriteRule): GeistConfig {.role: configurator,
@@ -126,3 +135,7 @@ proc applyWriteRule*(c: GeistConfig, r: WriteRule): GeistConfig {.role: configur
     result.backup.everySeconds = r.backupEverySeconds
   if r.backupEveryWrites > 0'u32:
     result.backup.everyNWrites = r.backupEveryWrites
+  if r.appendFromNamed:
+    result.appendFrom = r.appendFrom
+  if r.backgroundNamed:
+    result.background = r.background

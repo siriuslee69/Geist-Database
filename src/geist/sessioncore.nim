@@ -5,7 +5,7 @@
 ## Opening and the Session type are ./sessionopen, reading is ./sessionread; both are
 ## re-exported here. See ./session for how all the parts fit.
 
-import std/[os, strutils, times]
+import std/[os, sets, strutils, times]
 
 
 import runePragmas
@@ -18,20 +18,24 @@ import ./store
 import ./config
 import ./backup
 import ./keys
-import ./crypto/batch
-import ./crypto/column
+import ./sidecar
+import ./changefile
+import ./savejob
 import ./transpose
-import ./mirrorcopy
 import ./sessionopen
 import ./sessionread
 import protocols/containers/answer
 
 export sessionopen, sessionread
 
-proc save*(S: var Session): Outcome {.role: orchestrator,
+proc save*(S: var Session, whole: bool = false): Outcome {.role: orchestrator,
     tag: "appApi|db|orchestrator|storageIo|write".}
+proc saveSoon*(S: var Session): Outcome {.role: orchestrator,
+    tag: "appApi|db|orchestrator|storageIo|write".}
+proc collectSave(S: var Session): Outcome {.role: orchestrator,
+    tag: "db|orchestrator|storageIo|write".}
   ## Forward-declared: the write policy below has to be reachable from
-  ## `put`, and it decides by calling this.
+  ## `put`, and it decides by calling these.
 
 proc flushDue*(s: Session): bool {.role: parser,
     tag: "appApi|db|status".} =
@@ -53,13 +57,20 @@ proc maybeFlush*(S: var Session): Outcome {.
     role: orchestrator, tag: "appApi|db|storageIo|write".} =
   ## S: session flushed if and only if `writeMode` says so.
   ##
-  ## Called after every mutation, and safe to call from a timer as well:
-  ## nothing here runs in the background, so an idle `wmInterval` database
-  ## flushes on its next write rather than on the second it came due. A
-  ## caller that needs the wall-clock guarantee calls this on a tick.
+  ## Called after every mutation, and safe to call from a timer as well: nothing
+  ## watches the clock, so an idle `wmInterval` database flushes on its next write
+  ## rather than on the second it came due. A caller that needs the wall-clock
+  ## guarantee calls this on a tick.
+  ##
+  ##   wmOnChange   the put waits: it says "saved" and means it
+  ##   wmInterval   the save runs beside the session (config.background). When one
+  ##                went wrong, the next call of this says so.
+  if S.run != nil and S.run.isOver():
+    S.collectSave().orReturn
   if not S.flushDue():
     return succeeded()
-  result = S.save()
+  result = if S.config.writeMode == wmInterval and S.config.background: S.saveSoon()
+           else: S.save()
 
 proc writeRefusal*(s: Session): string {.role: helper,
     tag: "appApi|db|status".} =
@@ -289,6 +300,7 @@ proc compact*(S: var Session, forgetDeletes: bool = false): Answer[uint32] {.
     before: uint32 = 0'u32
   if S.readOnly:
     return failed(S.writeRefusal())
+  S.collectSave().orReturn
   if not S.hasIdentity():
     return failed("compaction needs row identity: without it every row is live and " &
       "there is nothing superseded to reclaim")
@@ -310,49 +322,11 @@ proc compact*(S: var Session, forgetDeletes: bool = false): Answer[uint32] {.
   # Positions now mean different rows. Anyone following by position has to
   # be told, and this is the only thing that tells them.
   S.logEpoch = S.logEpoch + 1'u64
+  S.onDisk.rewritten = true
   S.dirty = true
   result.value = before - S.entries.rowCount
   result.ok = true
 
-
-proc publishGeneration(S: var Session, next: uint64,
-    staged: Outcome): Outcome {.
-    role: orchestrator, tag: "db|keyLifecycle|orchestrator|storageIo|write".} =
-  ## S: session whose live generation is being replaced.
-  ## next: the generation already written to disk under its own name.
-  ## staged: how the writing went. A failure is passed straight through
-  ##   here rather than checked by every caller, so the cleanup of a
-  ##   half-written generation lives in ONE place.
-  ##
-  ## The second half of every publish, whatever produced the bytes -- a
-  ## save, or a restore from a backup slot:
-  ##
-  ##   verify -> commit the manifest -> retire N-1 -> become N+1
-  ##
-  ## Nothing before the commit is visible to a reader, so any failure up to
-  ## that point throws the staged generation away and leaves the live one
-  ## exactly as it was.
-  var
-    step: Outcome = (false, "")
-  if not staged.ok:
-    discard retireGeneration(S.baseDir, S.baseName, next)
-    return staged
-  # Verify BEFORE publishing. A generation that cannot be read back is
-  # thrown away here, while the live one is still whatever it was.
-  step = verifyGeneration(S.baseDir, S.baseName, next, S.encrypted)
-  if step.ok:
-    step = commitManifest(S.baseDir, next)
-  if not step.ok:
-    discard retireGeneration(S.baseDir, S.baseName, next)
-    return step
-  # Published. From here the session IS generation N+1, and N-1 is no
-  # longer anyone's fallback -- N is.
-  discard retireGeneration(S.baseDir, S.baseName, S.generation - 1'u64)
-  S.generation = next
-  # Publishing is proof of life: a writer that saves regularly can never
-  # look abandoned to a process wondering whether to break the lease.
-  S.writeLease.refreshLease()
-  result = succeeded()
 
 proc transposeDue(S: Session): bool {.role: parser,
     tag: "db|status".} =
@@ -390,99 +364,200 @@ proc writeTransposedNow*(S: Session,
     S.entries, generation)
   if result.ok:
     retireTransposed(S.baseDir, S.baseName, generation)
-proc save*(S: var Session): Outcome =
-  ## S: session published as a NEW generation, then rotated if the backup
-  ## policy triggers. Backup takes the whole artifact set.
-  ##
-  ## An EXPLICIT save always writes, whatever `writeMode` says -- including
-  ## `wmVolatile`. The mode governs what happens on its own; a caller who
-  ## asks in so many words is answered.
-  ##
-  ##   write .gN+1  ->  fsync  ->  verify  ->  rename current  ->  drop .gN-1
-  ##   ^^^^^^^^^^^                             ^^^^^^^^^^^^^^
-  ##   invisible to readers, so a crash                the ONLY step that
-  ##   here loses nothing but the new rows             changes what a
-  ##                                                   reader sees
-  ##
-  ## Nothing is ever written over the live file. A reader that opened
-  ## generation N keeps reading a complete N while N+1 is being built, and a
-  ## crash at any point leaves N exactly as it was.
+
+## ------------------------------ saving -------------------------------
+##
+##                      ┌ save       plan ─▶ write here ─▶ adopt       waits
+##   rows in memory ────┤
+##                      └ saveSoon   plan ─▶ write there … adopt later  does not wait
+##
+## Def. (what a save writes). The change file gets the rows added since the last save.
+## A whole save (savejob.nim) happens instead when one of these is true:
+##
+##   the store's file is smaller than `appendFrom`, so writing it whole costs no more
+##   the change file would grow larger than the store's file
+##   rows were moved (`compact`), or the password or the key set changed
+##   a column copy is due, or a backup that has waited a day
+
+const
+  backupWaits = 24 * 60 * 60
+    ## Seconds. Backups are copies of whole files, so they come with whole saves. A due
+    ## one asks for a whole save only when the last is older than this.
+  leaseEvery = 30
+    ## Seconds between two signs of life in the lock file (lease.nim, 120 to be stale).
+
+proc newBytes(C: ClusterBuild, saved: uint32): int {.role: math, inline.} =
+  ## C/saved: bytes of the rows from position `saved` on.
+  if saved < C.rowCount:
+    result = C.rows.len - C.rowSpan(saved).at
+
+proc needsWhole(S: Session): bool {.role: parser, tag: "db|status".} =
+  ## S: see the definition above.
   var
-    written: Outcome = (false, "")
-    br: BackupResult = default(BackupResult)
-    onDisk: ClusterBuild = default(ClusterBuild)
-    metaDisk: ClusterBuild = default(ClusterBuild)
-    journalDisk: ClusterBuild = default(ClusterBuild)
-    keyRef: KeyId = 0'u64
-    next: uint64 = 0'u64
-    staging: Generation = default(Generation)
-  if S.readOnly:
-    return failed(S.writeRefusal())
-  next = S.generation + 1'u64
-  staging = generationPaths(S.baseDir, S.baseName, next)
-  # The allocator's position travels with the data, so a reopened database
-  # never hands out an id that a peer has already seen retired.
-  S.stampMetaCounters()
-  # Seal COPIES: the live session keeps plaintext rows so a caller can
-  # keep reading after save() without a decrypt round trip.
-  onDisk = S.entries
-  metaDisk = S.meta
-  journalDisk = S.journal
+    now: int64 = getTime().toUnix()
+    added: int64 = S.tail.bytes +
+      int64(newBytes(S.entries, S.onDisk.rows[entries])) +
+      int64(newBytes(S.journal, S.onDisk.rows[journal]))
+  result = S.config.appendFrom < 0 or S.tail.id.path.len == 0 or
+    S.onDisk.bytes < S.config.appendFrom or added > S.onDisk.bytes or
+    S.onDisk.rewritten or S.tail.broken or S.recoveredFrom != 0'u64 or
+    S.onDisk.rows[meta] != S.meta.rowCount or
+    S.onDisk.password != S.password or S.onDisk.keys != S.keySet.records.len or
+    S.transposeDue() or
+    (now - S.onDisk.since > backupWaits and
+      shouldBackup(S.backupPolicy, S.backupState, now).yes)
+
+proc planChange(S: Session, p: var SavePlan, i: int, C: ClusterBuild) {.
+    role: truthBuilder, tag: "db".} =
+  ## p: gains one record with the rows of cluster i that are not on the disk yet.
+  var
+    first: uint32 = S.onDisk.rows[i]
+    lens: seq[uint32] = newSeqOfCap[uint32](int(C.rowCount - min(first, C.rowCount)))
+    seals: bool = S.encrypted and (i == entries or S.config.sealJournal)
+  if first >= C.rowCount:
+    return
+  for r in first ..< C.rowCount:
+    lens.add uint32(C.rowSpan(r).len)
+  p.records.add newRecord(savedRoles[i], first, lens,
+    C.rows.toOpenArray(C.rowSpan(first).at, C.rows.len - 1), uint64(S.live.nextCounter))
+  p.ciphers.add(if seals: S.config.cipher else: ckNone)
+
+proc planSave(S: var Session, whole: bool): SavePlan {.role: truthBuilder,
+    tag: "db|orchestrator".} =
+  ## S: nothing is being saved now. whole: asked for by the caller.
+  ## The plan holds copies: the session keeps its rows in plaintext, and keeps on
+  ## taking new ones while the plan is written.
+  if whole or S.needsWhole():
+    # The allocator's position travels with the data, so a reopened database
+    # never hands out an id that a peer has already seen retired.
+    S.stampMetaCounters()
+    result.whole = true
+    result.C = [S.meta, S.journal, S.entries]
+    for c in result.C.mitems:
+      # Its list of unsaved payloads belongs to this thread.
+      c.store = SidecarStore()
+    result.L = [S.metaLedger, S.journalLedger, S.ledger]
+  else:
+    S.planChange(result, journal, S.journal)
+    S.planChange(result, entries, S.entries)
+    result.changes = S.tail
+  result.upTo = [S.meta.rowCount, S.journal.rowCount, S.entries.rowCount]
+  result.baseDir = S.baseDir
+  result.baseName = S.baseName
+  result.generation = S.generation
+  result.config = S.config
+  result.encrypted = S.encrypted
+  result.password = S.password
   if S.encrypted:
-    keyRef = if S.keySet.records.len > 0: S.keySet.records[0].keyId else: 1'u64
-    if onDisk.varyingRows():
-      # Variable rows have no column-range geometry, so the whole row is
-      # the unit. See crypto/column.nim.
-      sealPacked(S.keySet.master, S.ledger, onDisk.schema, onDisk.rows, onDisk.rowOffsets,
-        onDisk.rowCount, S.baseName, geistFormatVersion, S.config.cipher,
-        keyRef, S.config.treeHash)
-    elif S.ledger.groups.len > 0:
-      sealCluster(S.keySet.master, S.ledger, onDisk.schema, onDisk.rows,
-        onDisk.rowCount, S.baseName, geistFormatVersion,
-        S.config.cipher, keyRef, S.config.treeHash)
-    # Meta and journal carry `Record`, whose text and payload columns make
-    # its rows vary -- so they take the packed path, exactly like an entry
-    # cluster with a text column. A column group is only a byte range when
-    # every row has the same shape.
-    if S.config.sealMeta and S.metaLedger.groups.len > 0:
-      sealPacked(S.keySet.master, S.metaLedger, metaDisk.schema, metaDisk.rows,
-        metaDisk.rowOffsets, metaDisk.rowCount, S.metaLedger.databaseId,
-        geistFormatVersion, S.config.cipher, keyRef,
-        S.config.treeHash)
-    if S.config.sealJournal and S.journalLedger.groups.len > 0:
-      sealPacked(S.keySet.master, S.journalLedger, journalDisk.schema, journalDisk.rows,
-        journalDisk.rowOffsets, journalDisk.rowCount,
-        S.journalLedger.databaseId, geistFormatVersion, S.config.cipher,
-        keyRef, S.config.treeHash)
-  written = writeGeistFile(staging.dataPath,
-    @[metaDisk, journalDisk, onDisk], next)
-  if written.ok and S.encrypted:
-    written = sealKeyFile(staging.keyPath, S.password, S.keySet)
-    if written.ok:
-      written = writeLedgerFile(staging.ledgerPath,
-        @[S.ledger, S.metaLedger, S.journalLedger])
-  written = S.publishGeneration(next, written)
-  if not written.ok:
-    return written
-  br = runBackup(S.artifactSet(), S.backupStems(), S.backupPolicy,
-    S.backupState)
-  if br.err.len > 0:
-    return failed(br.err)
+    result.keys = S.keySet.clone()
+  result.policy = S.backupPolicy
+  result.backup = S.backupState
+  result.stems = S.backupStems()
+  if S.sidecarStore.unsaved != nil:
+    for path in S.sidecarStore.unsaved[]:
+      result.payloads.add path
+  result.lease = S.writeLease
+  result.leaseDue = getTime().toUnix() - S.writeLease.info.at >= leaseEvery
   S.dirty = false
   S.pendingRows = 0'u32
   S.pendingBytes = 0'u64
+
+proc adoptPlan(S: var Session, p: var SavePlan): Outcome {.role: truthBuilder,
+    tag: "db|orchestrator".} =
+  ## S: learns what the files hold now. p: written, well or not.
+  ## The ledgers are taken over in any case: their epochs were used, and one that is
+  ## used twice would seal two texts with one key.
+  result = p.outcome
+  if p.whole:
+    S.metaLedger = move(p.L[meta])
+    S.journalLedger = move(p.L[journal])
+    S.ledger = move(p.L[entries])
+    S.backupState.lastBackupAt = p.backup.lastBackupAt
+    if p.backup.writesSinceBackup == 0'u32:
+      S.backupState.writesSinceBackup = 0'u32
+    if p.encrypted:
+      S.keySet.sealing = move(p.keys.sealing)
+  else:
+    S.tail = p.changes
+  if p.leaseDue:
+    S.writeLease.info.at = p.lease.info.at
+  S.mirrorError = p.mirrorError
+  if not p.published and not result.ok:
+    S.dirty = true
+    S.pendingRows = S.pendingRows + (p.upTo[entries] - min(p.upTo[entries],
+      S.onDisk.rows[entries]))
+    return
+  for path in p.payloads:
+    S.sidecarStore.unsaved[].excl(path)
+  if p.whole:
+    S.generation = p.generation + 1'u64
+    S.recoveredFrom = 0'u64
+    S.noteOnDisk()
+    S.tail = writerAt(changeIdOf(S.dataPath(), S.baseName).orReturn, ChangeFile())
+    S.onDisk.password = p.password
+    S.onDisk.keys = p.keys.records.len
+  S.onDisk.rows = p.upTo
   S.lastSaveAt = uint64(getTime().toUnix())
-  written = copyToMirrors(S.config.mirrors, S.baseDir, S.baseName, S.artifactSet())
-  S.mirrorError = written.err
-  if not written.ok and S.config.mirrorRequired:
-    return failed("saved here, but not to a mirror: " & written.err)
   # The column copy is written AFTER the generation is published, and its
   # failure does not fail the save: the rows are on disk either way, and a
   # save reported as failed would send a caller looking for lost data
   # rather than for a full disk. A copy that did not get written is stale,
   # which is a state the freshness check already has a name for.
-  if S.transposeDue():
+  if p.whole and S.transposeDue():
     discard S.writeTransposedNow(S.generation)
+
+proc collectSave(S: var Session): Outcome =
+  ## S: the save that runs beside it, if there is one, is waited for and adopted.
+  var run: SaveRun = S.run
+  if run == nil:
+    return succeeded()
+  S.run = nil
+  run.waitFor()
+  result = S.adoptPlan(run.plan)
+
+proc save*(S: var Session, whole: bool = false): Outcome =
+  ## S: everything in it is on the disk when this returns ok.
+  ## whole: write the whole store anew even if appending would do.
+  ##
+  ## An EXPLICIT save always writes, whatever `writeMode` says -- including
+  ## `wmVolatile`. The mode governs what happens on its own; a caller who
+  ## asks in so many words is answered.
+  var p: SavePlan = default(SavePlan)
+  if S.readOnly:
+    return failed(S.writeRefusal())
+  # One that went wrong is made good here: its rows still count as unsaved.
+  discard S.collectSave()
+  S.again = false
+  p = S.planSave(whole)
+  runSave(p)
+  result = S.adoptPlan(p)
+
+proc saveSoon*(S: var Session): Outcome =
+  ## S: a save of everything in it starts beside it, and this returns at once. Rows can
+  ## be put and read meanwhile. ok says only that it started; `waitSaved` says how it
+  ## ended. When one is running already, the next one follows it and takes all rows that
+  ## came in between: many small saves become one.
+  if S.readOnly:
+    return failed(S.writeRefusal())
+  if S.run != nil and not S.run.isOver():
+    S.again = true
+    return succeeded()
+  S.collectSave().orReturn
+  S.again = false
+  if S.dirty:
+    S.run = startSave(S.planSave(false))
+  result = succeeded()
+
+proc saving*(S: Session): bool {.role: parser, tag: "appApi|db|status".} =
+  ## S: is a save running beside it at this moment? Never waits.
+  result = S.run != nil and not S.run.isOver()
+
+proc waitSaved*(S: var Session): Outcome {.role: orchestrator,
+    tag: "appApi|db|orchestrator|storageIo|write".} =
+  ## S: comes back when every `saveSoon` so far is on the disk, or with why not.
+  S.collectSave().orReturn
+  if S.again:
+    return S.save()
   result = succeeded()
 
 proc checkpoint*(S: var Session, message: string = "checkpoint"): uint32 {.
@@ -517,6 +592,8 @@ proc close*(S: var Session) {.role: actor,
   var
     written: Outcome = (true, "")
   try:
+    # A failed one leaves its rows unsaved, so the save below tries them again.
+    discard S.collectSave()
     if S.dirty and not S.readOnly and S.config.writeMode != wmVolatile:
       written = S.save()
     if not written.ok:
@@ -552,6 +629,7 @@ proc restoreSlot*(S: var Session, slot: int): Outcome {.
     step: Outcome = (false, "")
   if S.readOnly:
     return failed(S.writeRefusal())
+  discard S.collectSave()
   stems = S.backupStems()
   src = restorePaths(stems, slot)
   while i < src.len:
@@ -576,9 +654,9 @@ proc restoreSlot*(S: var Session, slot: int): Outcome {.
     step = stampGeneration(staging.dataPath, next)
   except CatchableError as exc:
     step = (false, exc.msg)
-  step = S.publishGeneration(next, step)
-  if not step.ok:
-    return step
+  publishGeneration(S.baseDir, S.baseName, S.generation, S.encrypted, step).orReturn
+  S.generation = next
+  S.onDisk.rewritten = true
   S.dirty = false
   result = succeeded()
 
