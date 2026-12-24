@@ -71,7 +71,7 @@ proc geistHashOf*(k: HashKind, A, B: openArray[uint8]): ByteSeq {.role: encrypto
     tag: "cryptoBoundary|write".} =
   ## k: hash family. A/B: two pieces of one message; what `geistHash` gives for them
   ## joined. BLAKE3 takes them one after the other, so nothing is copied.
-  var h: Blake3Hasher
+  var h: Blake3Hasher = default(Blake3Hasher)
   if k != hkBlake3:
     return geistHash(k, @A & @B)
   h = initBlake3Hasher()

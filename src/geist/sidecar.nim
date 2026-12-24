@@ -278,7 +278,7 @@ proc settlePayloads*(P: seq[string]): Outcome {.role: orchestrator,
   ## cost about as much as a few dozen one after the other.
   var
     A: seq[string] = P
-    D: HashSet[string]
+    D: HashSet[string] = default(HashSet[string])
     dirs: seq[string] = @[]
   if P.len == 0:
     return succeeded()

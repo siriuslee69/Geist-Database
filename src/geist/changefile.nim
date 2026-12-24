@@ -193,7 +193,7 @@ proc finish(W: var ChangeWriter, R: var ByteSeq, cipher: CipherKind, master: ptr
   ## master: nil for a store without encryption.
   var
     z: int = R.len - recordEnd
-    keys: tuple[stream: StreamKeys, mac: Secret]
+    keys: tuple[stream: StreamKeys, mac: Secret] = default(tuple[stream: StreamKeys, mac: Secret])
     salt: ByteSeq = @(cryptoRandomBytes(16))
     check: ByteSeq = @[]
   copyMem(addr R[linkBytes + 56], addr salt[0], 16)
@@ -238,7 +238,7 @@ proc addRecords*(W: var ChangeWriter, A: var seq[ByteSeq], ciphers: openArray[Ci
   ## disk. When that fails the file is as it was before, and so is W.
   var
     f: File = nil
-    before: tuple[link: ByteSeq, bytes: int64]
+    before: tuple[link: ByteSeq, bytes: int64] = default(tuple[link: ByteSeq, bytes: int64])
     good: bool = false
   if W.bytes == 0:
     startFile(W).orReturn
@@ -299,7 +299,7 @@ proc readRecord(A: var ByteSeq, at, body: int, id: ChangeId, master: ptr Secret,
   ## A: the file. at/body: a record whose digest is right.
   var
     z: int = at + recordHead + body
-    keys: tuple[stream: StreamKeys, mac: Secret]
+    keys: tuple[stream: StreamKeys, mac: Secret] = default(tuple[stream: StreamKeys, mac: Secret])
     cipher: CipherKind = enumAt[CipherKind](A[at + 17], "cipher")
     role: ClusterRole = enumAt[ClusterRole](A[at + 16], "cluster")
   if master == nil and cipher != ckNone:
