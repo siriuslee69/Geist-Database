@@ -23,3 +23,10 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: one store holds every account and its login factors; Eris and Fjord sign in through it.
   needs: nobody
   plan: part of the login-factors work: accounts.nim becomes the one store, with factor records from Heimdall; "server sees the password" becomes one factor kind (for web forms and SMTP/IMAP logins), not a second store.
+
+- [ ] `enumAt` (src/geist/format.nim) lets a number below the first value of an enum through.
+  why: for an enum that starts at 1 (key algorithms), a 0 in a stranger's pin raises RangeDefect, which ends the program
+  start: decodePin on a pin whose first algorithm byte is 0
+  done when: enumAt refuses `int(b) notin ord(low(T)) .. ord(high(T))`, and a test in evaluation/tests feeds it 0
+  needs: nobody
+  plan: that one line; then take the RangeDefect guards out of Seidr-RemoteShell (keyfile.nim, greeting.nim)
