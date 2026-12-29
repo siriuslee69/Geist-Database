@@ -30,3 +30,10 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: enumAt refuses `int(b) notin ord(low(T)) .. ord(high(T))`, and a test in evaluation/tests feeds it 0
   needs: nobody
   plan: that one line; then take the RangeDefect guards out of Seidr-RemoteShell (keyfile.nim, greeting.nim)
+
+- [ ] `openWithKey` and `openObject` (src/geist/secrets.nim, seal.nim) raise on some damaged bytes instead of answering "no".
+  why: one changed bit in the byte that holds the length of the check value ends in "gimli tag length must be in 16..32 bytes"; a program that opens a stranger's file with them crashes
+  start: Atlas-Auth/evaluation/tests/test_auth.nim, "any flipped bit is noticed", without the `try` in src/atlas_auth/shield.nim
+  done when: a test flips every bit of a sealed blob and each time gets `ok = false`, no exception; then the `try` in Atlas-Auth and Atlas-AppSessions can go
+  needs: nobody
+  plan: splitBlob refuses a check value that is not 16 to 32 bytes long
