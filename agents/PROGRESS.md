@@ -1,4 +1,14 @@
-Commit Message: A save beside the session is an errand, BLAKE3 is five times faster, a clean end after an error
+Commit Message: Settings files: the walk over the fields comes from Fylgia
+
+## 2026-12-31 One walk over the fields of an object
+
+- `src/geist/docnode.nim` held an object -> JSON -> object walk, most routines twice (once for
+  the top, once for a nested object). The walk now lives in Fylgia-Utils
+  (`protocols/io/records`), once, for every repo. 354 lines became 70: what only a settings FILE
+  needs (comments, format, largest size) stayed here.
+- `DocReport` is the same type as Fylgia's `ReadReport`; callers change nothing.
+- Checked: test_doc, test_settings, test_seal, test_option_precedence, test_presets, test_secrets,
+  test_search, test_mapper_roundtrip, test_collection_seek, test_documented_bytes.
 
 ## 2026-12-24 Errands, faster hashing, a clean end
 
