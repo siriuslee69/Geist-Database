@@ -70,7 +70,7 @@ proc schemaOf*[T: object](x: T, S: var Schema, prefix: string = "") {.
       {.error: "a Geist row cannot hold a field of type " & $typeof(va) &
         ". It holds ints, floats, bools, chars, enums, strings, seq[uint8], " &
         "Ref and nested objects. Store a list as its own rows, or seal the " &
-        "whole object with sealObject, which takes any type toNode does.".}
+        "whole object with sealObject, which takes any type toJson does.".}
 
 proc schemaFor*[T: object](typeName: string = ""): Schema {.
     role: truthBuilder, tag: "appApi|codecBoundary|db".} =

@@ -409,7 +409,7 @@ proc toDocText*[T](x: T, f: DocFormat,
     style: DocStyle = defaultDocStyle()): string {.role: dataWriter,
     tag: "appApi|config|formatting".} =
   ## x/f/style: an object as JSON or TOML text, every field present.
-  result = renderDoc(toNode(x), f, style)
+  result = renderDoc(toJson(x), f, style)
 
 proc fromDocText*[T](text: string, f: DocFormat, fallback: T): tuple[
     value: T, report: DocReport] {.role: parser,
@@ -424,8 +424,8 @@ proc fromDocText*[T](text: string, f: DocFormat, fallback: T): tuple[
   result.report.err = parsed.err
   if not parsed.ok:
     return
-  fromNode(parsed.value, result.value, "", result.report)
-  collectUnknown(parsed.value, toNode(fallback), "", result.report)
+  fromJson(parsed.value, result.value, "", result.report)
+  collectUnknown(parsed.value, toJson(fallback), "", result.report)
 
 proc sectionKeys*(n: JsonNode, path: string): seq[string] {.role: parser,
     tag: "config|parsing|read".} =
@@ -519,8 +519,8 @@ proc readDoc*[T](path: string, fallback: T): tuple[value: T,
     result.report.err = parsed.err
     return
   result.node = parsed.value
-  fromNode(parsed.value, result.value, "", result.report)
-  collectUnknown(parsed.value, toNode(fallback), "", result.report)
+  fromJson(parsed.value, result.value, "", result.report)
+  collectUnknown(parsed.value, toJson(fallback), "", result.report)
 
 proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
     keep: JsonNode = nil): Outcome {.role: dataWriter,
@@ -536,7 +536,7 @@ proc writeDoc*[T](path: string, x: T, style: DocStyle = defaultDocStyle(),
   ## mid-write leaves the previous settings rather than half of the new
   ## ones.
   var
-    n: JsonNode = toNode(x)
+    n: JsonNode = toJson(x)
     text: string = ""
   if style.keepUnknown and keep != nil:
     mergeUnknown(keep, n)

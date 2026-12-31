@@ -3,11 +3,11 @@
 ## ---------------------------------------------------------------------
 ##
 ## Turning an object into a JSON tree and back is Fylgia's
-## (`protocols/io/records`: toNode, fromNode, collectUnknown), so every repo
+## (`protocols/io/records`: toJson, fromJson, collectUnknown), so every repo
 ## has the same one. Here is what only a settings FILE needs: which text it
 ## becomes, its comments, its largest size. ./doc does the work.
 ##
-##   T  --toNode-->  JsonNode  --./doc-->  TOML or JSON text
+##   T  --toJson-->  JsonNode  --./doc-->  TOML or JSON text
 
 import protocols/io/records
 import runePragmas

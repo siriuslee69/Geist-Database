@@ -15,7 +15,7 @@
 ## How an object becomes bytes, step by step:
 ##
 ##   Login(site: "mail", uses: 3)
-##     | toNode (./doc)              every field, by name
+##     | toJson (./doc)              every field, by name
 ##     v
 ##   {"site":"mail","uses":3}        JSON text, as bytes
 ##     | sealWithKey (./secrets)     keystream + tag, fresh nonce
@@ -28,7 +28,7 @@
 ## keeps its default when an older blob is opened.
 ##
 ## Limits worth knowing: an integer above 2^63 does not survive the JSON
-## step, and a field whose type `toNode` does not know will not compile.
+## step, and a field whose type `toJson` does not know will not compile.
 
 import std/json
 
@@ -42,7 +42,7 @@ import protocols/containers/answer
 proc objectBytes[T](x: T): ByteSeq {.role: truthBuilder,
     tag: "codecBoundary|cryptoBoundary".} =
   ## x: the object as compact JSON bytes -- what gets sealed.
-  result = stringToBytes($toNode(x))
+  result = stringToBytes($toJson(x))
 
 proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
     role: parser, tag: "codecBoundary|cryptoBoundary".} =
@@ -61,7 +61,7 @@ proc objectFrom[T](opened: Answer[ByteSeq]): Answer[T] {.
     return failed("the sealed bytes are not an object: " &
       parsed.err)
   result.value = default(T)
-  fromNode(parsed.value, result.value, "", report)
+  fromJson(parsed.value, result.value, "", report)
   if report.mistyped.len > 0:
     return failed("sealed from a different type; these " &
       "fields do not fit: " & $report.mistyped)
