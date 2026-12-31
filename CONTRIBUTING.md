@@ -29,7 +29,7 @@ module starts importing anything from the network half.
 ## Rules that apply here
 
 - Functions carry the custom pragmas (`role`, `tag`, `stage`, ...). Shared
-  pragmas live in Rune-Pragmas, shared contracts in Var-Invariants.
+  pragmas live in Augment-Pragmas, shared contracts in Augment-Invariants.
 - A settings key is part of a schema. An unknown key is an error, never a
   silent ignore. Add a key to the reader and to the template in the same change.
 - Dependencies come from pinned submodules. Do not add a dependency on

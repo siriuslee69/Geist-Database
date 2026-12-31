@@ -16,12 +16,12 @@ which terms. It records what was observed in the pinned submodules on
   Eir-CompressionAndECC       ed3ba8a     Unlicense        pinned; compression at rest (not yet compiled in)
   SIMD-Nexus                  efee3b4     Unlicense        compiled in
   Fylgia-Utils                9dc379d     Unlicense        compiled in (TOML reader)
-  Rune-Pragmas                49d8868     Unlicense        compile time only
-  Var-Invariants              83361e4     Unlicense        compile time only
+  Augment-Pragmas                49d8868     Unlicense        compile time only
+  Augment-Invariants              83361e4     Unlicense        compile time only
   nimsimd                     1.3.2       MIT              compiled in
   Otter-RepoEvaluation        939f066     Unlicense        benchmarks and statistics
                                                            only; not in any program
-  Nimble-Tasks                d0c09da     Unlicense        build tasks only
+  Augment-Tasks                d0c09da     Unlicense        build tasks only
 ```
 
 ## ╭⟢ What a Geist program loads when it runs 🐦‍🔥

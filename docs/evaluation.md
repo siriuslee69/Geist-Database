@@ -37,7 +37,7 @@ are never called.
 
 ## 2. Tests
 
-One file per area of behaviour. `nimble test` (from Nimble-Tasks) walks
+One file per area of behaviour. `nimble test` (from Augment-Tasks) walks
 `evaluation/tests/` and all its subfolders and runs every file whose name
 starts with `test`, so adding a file is the whole of adding a suite. Each
 program is built into `build/evaluation/`, never beside its source.

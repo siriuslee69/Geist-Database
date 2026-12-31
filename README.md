@@ -1766,7 +1766,7 @@ a copy here -- a copy drifts. The parts you hit first:
   unfinished code   a placeholder routine is named ph_<name>
   settings          one file, configs/default.toml; presets hold only the
                     difference; never repeat a value in .nimble or nix
-  tasks             generic ones come from Nimble-Tasks; write only what
+  tasks             generic ones come from Augment-Tasks; write only what
                     it cannot cover
   evaluation        tests in evaluation/tests with a # {.testKind: ...}
                     line; benchmarks and statistics beside them

@@ -49,7 +49,6 @@ koerper/
 nimble.develop
 nimble.paths
 nimbledeps
-evaluation/tests/.otter/results/
 
 # legacy implementation kept for reference during rearchitecture
 .geist-legacy/
@@ -71,7 +70,8 @@ examples/geist_*
 # The user's own settings: paths, pins and endpoints for THIS machine.
 # The template beside it is tracked; what someone fills in is not.
 userconfig.toml
-.otter/
+.otter/log/
+.otter/cache/
 
 # migration top-up 2026-11-20
 nimcache*/

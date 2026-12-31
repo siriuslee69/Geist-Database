@@ -6,11 +6,11 @@
 # The one shared pragma module for the whole workspace. Every `.nim` file
 # in this tree and in its dependencies says `import runePragmas`, so a
 # build without it does not compile a single module.
-, runePragmasSrc ? ../submodules/Rune-Pragmas
+, runePragmasSrc ? ../submodules/Augment-Pragmas
 # Shared nimble tasks and the build-preset reader config.nims includes.
-, nimbleTasksSrc ? ../submodules/Nimble-Tasks
+, nimbleTasksSrc ? ../submodules/Augment-Tasks
 # needs/gives/keeps, the shared contract pragmas.
-, varInvariantsSrc ? ../submodules/Var-Invariants
+, varInvariantsSrc ? ../submodules/Augment-Invariants
 # Pinned at its 1.3.2 release tag, like the submodule.
 , nimsimdSrc ? ../submodules/nimsimd
 }:
@@ -93,9 +93,9 @@ let
     ln -s ${filteredSimdNexusSrc} "$out/submodules/SIMD-Nexus"
     ln -s ${filteredTyrCryptoSrc} "$out/submodules/Tyr-Crypto"
     ln -s ${filteredEirCompressionAndEccSrc} "$out/submodules/Eir-CompressionAndECC"
-    ln -s ${filteredRunePragmasSrc} "$out/submodules/Rune-Pragmas"
-    ln -s ${filteredNimbleTasksSrc} "$out/submodules/Nimble-Tasks"
-    ln -s ${filteredVarInvariantsSrc} "$out/submodules/Var-Invariants"
+    ln -s ${filteredRunePragmasSrc} "$out/submodules/Augment-Pragmas"
+    ln -s ${filteredNimbleTasksSrc} "$out/submodules/Augment-Tasks"
+    ln -s ${filteredVarInvariantsSrc} "$out/submodules/Augment-Invariants"
     ln -s ${filteredNimsimdSrc} "$out/submodules/nimsimd"
   '';
 in

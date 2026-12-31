@@ -6,8 +6,8 @@
 ##   ----------------------------  ------------------------------------------
 ##   Geist's own modules           src/
 ##   Geist's dependencies          submodules/<name>/src      (pinned ONLY)
-##   runePragmas                   ../Rune-Pragmas, else the submodule
-##   var_invariants                ../Var-Invariants, else the submodule
+##   runePragmas                   ../Augment-Pragmas, else the submodule
+##   var_invariants                ../Augment-Invariants, else the submodule
 ##   compiler flags (mm, threads)  configs/default.toml [nim] and [define],
 ##                                 then configs/<preset>.toml over it
 ##
@@ -18,7 +18,7 @@
 ##                        else, so a build here is the build a fresh clone
 ##                        gets -- not one that silently picked up whatever a
 ##                        sibling folder holds today.
-##   shared TOOLING       Rune-Pragmas, Var-Invariants, Nimble-Tasks. The
+##   shared TOOLING       Augment-Pragmas, Augment-Invariants, Augment-Tasks. The
 ##                        sibling clone wins, so an edit there reaches every
 ##                        repo at once; the submodule is the fallback.
 ##
@@ -33,7 +33,7 @@ const
   pinnedDeps: array[8, string] = ["Fylgia-Utils", "SIMD-Nexus", "Tyr-Crypto",
     "Mani-Authentication",
     "Eir-CompressionAndECC", "nimsimd",
-    "Otter-RepoEvaluation", "Null-QueryAPIs"]
+    "Paw-Eval", "Null-QueryAPIs"]
 
 proc addPathIfExists(p: string) =
   ## p: a folder; put on the Nim path when it is there.
@@ -57,16 +57,16 @@ switch("experimental", "dotOperators")
 for dep in pinnedDeps:
   addPathIfExists(repoRoot / "submodules" / dep / "src")
 
-addSharedTool("Rune-Pragmas", "meta")
-addSharedTool("Var-Invariants", "src")
+addSharedTool("Augment-Pragmas", "meta")
+addSharedTool("Augment-Invariants", "src")
 
 ## Build presets: configs/default.toml always, plus configs/<name>.toml when
 ## the build says -d:preset=<name>. The reader is shared by every repo.
-when fileExists(thisDir() & "/../Nimble-Tasks/src/preset.nims"):
-  include "../Nimble-Tasks/src/preset.nims"
-elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
-  include "submodules/Nimble-Tasks/src/preset.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/preset.nims"):
+  include "../Augment-Tasks/src/preset.nims"
+elif fileExists(thisDir() & "/submodules/Augment-Tasks/src/preset.nims"):
+  include "submodules/Augment-Tasks/src/preset.nims"
 else:
-  proc applyPreset() = echo "config.nims: Nimble-Tasks/src/preset.nims " &
+  proc applyPreset() = echo "config.nims: Augment-Tasks/src/preset.nims " &
     "not found; configs/*.toml are ignored. Update the submodule."
 applyPreset()

@@ -13,7 +13,7 @@
 #   section              read by                                becomes
 #   -------------------  -------------------------------------  ---------------
 #   [project]            geist_database.nimble, nix/default.nix name, version
-#   [nim]                config.nims (Nimble-Tasks/preset.nims) --key:value
+#   [nim]                config.nims (Augment-Tasks/preset.nims) --key:value
 #   [define]             config.nims                            -d:key=value
 #   [passC] / [passL]    config.nims                            --passC/--passL
 #   [runtime.storage]    src/geist/settings.nim                 GeistDefaults

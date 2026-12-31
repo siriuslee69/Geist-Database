@@ -19,7 +19,7 @@
 import runePragmas
 import std/[os, strformat, strutils]
 
-import otter_repo_evaluation
+import paw_eval/evaluation/benchmarks
 
 import geist
 

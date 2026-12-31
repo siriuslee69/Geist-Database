@@ -8,7 +8,7 @@
 ##
 ## Every generic task -- test, runExamples, runBenchmarks, runCli/buildCli,
 ## autopush, switch, applyNightly, updateSubmodules, clean, ... -- comes from
-## Nimble-Tasks, included at the bottom. `nimble sharedTasks` lists them.
+## Augment-Tasks, included at the bottom. `nimble sharedTasks` lists them.
 ## What stays here:
 ##
 ##   task               what it does
@@ -30,12 +30,12 @@ import std/[os, strutils]
 
 ## Name, version, description, license and author live in ONE place:
 ## [project] in configs/default.toml. nix/default.nix reads the same table.
-when fileExists(thisDir() & "/../Nimble-Tasks/src/preset.nims"):
-  include "../Nimble-Tasks/src/preset.nims"
-elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
-  include "submodules/Nimble-Tasks/src/preset.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/preset.nims"):
+  include "../Augment-Tasks/src/preset.nims"
+elif fileExists(thisDir() & "/submodules/Augment-Tasks/src/preset.nims"):
+  include "submodules/Augment-Tasks/src/preset.nims"
 else:
-  {.error: "Nimble-Tasks not found: git submodule update --init submodules/Nimble-Tasks".}
+  {.error: "Augment-Tasks not found: git submodule update --init submodules/Augment-Tasks".}
 
 version       = projectValue("version")
 author        = projectValue("author")
@@ -64,12 +64,12 @@ const
 ## at once; the submodule is what a fresh clone elsewhere falls back on.
 ## Included HERE, after the settings above and before Geist's own tasks,
 ## so the helpers below can use its `presetFlag` and `exeName`.
-when fileExists(thisDir() & "/../Nimble-Tasks/src/nimbleTasks.nims"):
-  include "../Nimble-Tasks/src/nimbleTasks.nims"
-elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/nimbleTasks.nims"):
-  include "submodules/Nimble-Tasks/src/nimbleTasks.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/nimbleTasks.nims"):
+  include "../Augment-Tasks/src/nimbleTasks.nims"
+elif fileExists(thisDir() & "/submodules/Augment-Tasks/src/nimbleTasks.nims"):
+  include "submodules/Augment-Tasks/src/nimbleTasks.nims"
 else:
-  {.error: "Nimble-Tasks not found: git submodule update --init submodules/Nimble-Tasks".}
+  {.error: "Augment-Tasks not found: git submodule update --init submodules/Augment-Tasks".}
 
 # ---------------------------------------------------------------------
 # Helpers
@@ -84,7 +84,7 @@ proc buildProgram(entry, name: string) =
 
 proc runTestFiles(A: openArray[string]) =
   ## A: test file names below evaluation/tests, run in order.
-  ## -d:release as in Nimble-Tasks' `test`: checks and asserts stay on, and
+  ## -d:release as in Augment-Tasks' `test`: checks and asserts stay on, and
   ## Argon2id runs ~19x faster than in a debug build.
   mkDir("build/evaluation")
   for f in A:
@@ -132,7 +132,7 @@ task checkModular, "Prove the storage half builds with no network stack":
     paths: string = ""
   for p in ["submodules/Fylgia-Utils/src", "submodules/Tyr-Crypto/src",
             "submodules/Eir-CompressionAndECC/src", "submodules/SIMD-Nexus/src",
-            "submodules/Rune-Pragmas/meta", "submodules/Var-Invariants/src",
+            "submodules/Augment-Pragmas/meta", "submodules/Augment-Invariants/src",
             "submodules/nimsimd/src", "submodules/Mani-Authentication/src"]:
     if dirExists(p):
       paths = paths & " --path:" & p
@@ -223,8 +223,8 @@ task runStatistics, "Measure the repository with Otter and record the numbers":
     at: string = "build/measure"
     bin: string = ""
     deps: seq[string] = @["Fylgia-Utils", "SIMD-Nexus", "Tyr-Crypto",
-      "Eir-CompressionAndECC", "Rune-Pragmas",
-      "Otter-RepoEvaluation", "Nimble-Tasks", "Var-Invariants", "nimsimd"]
+      "Eir-CompressionAndECC", "Augment-Pragmas",
+      "Otter-RepoEvaluation", "Augment-Tasks", "Augment-Invariants", "nimsimd"]
     here: string = getCurrentDir()
   if not fileExists(otter):
     echo "Otter is not checked out: git submodule update --init " &

@@ -14,20 +14,20 @@
 	path = submodules/Eir-CompressionAndECC
 	url = ../Eir-CompressionAndECC.git
 	branch = main
-[submodule "submodules/Otter-RepoEvaluation"]
-	path = submodules/Otter-RepoEvaluation
-	url = https://github.com/siriuslee69/Otter-RepoEvaluation.git
+[submodule "submodules/Paw-Eval"]
+	path = submodules/Paw-Eval
+	url = https://github.com/siriuslee69/Paw-Eval.git
 	branch = main
 [submodule "submodules/Rune-Pragmas"]
-	path = submodules/Rune-Pragmas
+	path = submodules/Augment-Pragmas
 	url = ../Rune-Pragmas.git
 	branch = main
 [submodule "submodules/Nimble-Tasks"]
-	path = submodules/Nimble-Tasks
+	path = submodules/Augment-Tasks
 	url = https://github.com/siriuslee69/Nimble-Tasks.git
 	branch = main
 [submodule "submodules/Var-Invariants"]
-	path = submodules/Var-Invariants
+	path = submodules/Augment-Invariants
 	url = https://github.com/siriuslee69/Var-Invariants.git
 	branch = main
 [submodule "submodules/nimsimd"]

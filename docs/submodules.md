@@ -14,9 +14,9 @@ Nebel-DecentralizedDB.
   SIMD-Nexus                   vector helpers that Tyr's SIMD paths import
   nimsimd                      SIMD bindings, pinned at 1.3.2
   Eir-CompressionAndECC        compression at rest (kept; not yet imported)
-  Rune-Pragmas                 the shared role/tag pragmas (sibling clone wins)
-  Var-Invariants               needs / gives / keeps contracts (sibling wins)
-  Nimble-Tasks                 the shared nimble tasks (sibling wins)
+  Augment-Pragmas                 the shared role/tag pragmas (sibling clone wins)
+  Augment-Invariants               needs / gives / keeps contracts (sibling wins)
+  Augment-Tasks                 the shared nimble tasks (sibling wins)
   Otter-RepoEvaluation         repository statistics, benchmarks
 ```
 
@@ -26,8 +26,8 @@ Nebel-DecentralizedDB.
 
 ```text
   submodules/<name>/src     pinned, always used for code Geist runs
-  ../Rune-Pragmas/meta      sibling clone if it exists, else the submodule
-  ../Var-Invariants/src     sibling clone if it exists, else the submodule
+  ../Augment-Pragmas/meta      sibling clone if it exists, else the submodule
+  ../Augment-Invariants/src     sibling clone if it exists, else the submodule
 ```
 
 Nim takes the LAST matching `--path`, so adding both copies would silently

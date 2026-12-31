@@ -63,7 +63,7 @@ fun ndkClang(prefix: String): File {
 }
 
 // One compile per ABI. Each runs from the Geist root so its config.nims puts
-// Tyr, Rune-Pragmas and the other dependencies on the path, exactly as for a
+// Tyr, Augment-Pragmas and the other dependencies on the path, exactly as for a
 // desktop build. -d:useMalloc: JVM threads never set up Nim's per-thread
 // allocator.
 val nimTasks = geistAbis.map { (abi, target) ->
